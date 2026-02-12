@@ -150,6 +150,10 @@ graph TD
 - [x] 增加“降噪与防疲劳”策略（静音、降频、夜间模式）。
 - [x] 定义认知负荷红线（首屏信息块数量、颜色语义、动画频率上限）。
 - [x] 定义声效治理策略（默认开、紧急静音、值班夜间策略、耳机模式）。
+- [x] 前端布局调整为上中下主链路（TOPO -> Execution Status -> Scenario Control）。
+- [x] 设置面板收敛为图标触发弹层，减少首屏噪声。
+- [x] 执行状态视觉反馈增强（进度条、状态色调、企业评估高亮）。
+- [x] 演示叙事从单资产默认值调整为企业运维场景导向。
 
 ### 1.9 集成与交付
 - [x] 确认首个 Demo 漏洞剧本（具体 CVE 或变种）。
@@ -160,6 +164,7 @@ graph TD
 - [x] 提供 Postman 集合覆盖核心场景与审批分支。
 - [x] 提供 15 分钟演示脚本与演示前检查清单。
 - [x] 提供演示记录模板（决策/问题/行动项沉淀）。
+- [x] 提供 M4 真实源联调步骤演示文档（runbook 已补充模型分析降级说明）。
 - [ ] 组织一次端到端演示评审并留档。
 
 验证证据（2026-02-12，本地）：
@@ -167,6 +172,15 @@ graph TD
 - `/api/mock/scenario/payload` 与 `/api/mock/cve/intake` 场景矩阵（10 组）脚本校验通过。
 - `/api/mock/scenario/stream` SSE 事件（thought/action/progress/evidence/complete）成功输出。
 - `frontend` 构建通过（`npm run build`）。
+- 本轮增强验证（2026-02-12）：
+  - `frontend` 再次构建通过（布局重构 + 设置弹层 + 状态增强后）。
+  - `backend` 烟雾测试通过（端口 `3100`）：`/healthz`、`/api/mock/scenario/payload`、`/api/mock/scenario/stream`。
+  - `ScenarioResult.analysis` 与 SSE `complete.data.analysis` 已验证存在。
+  - backend 依赖已补齐：`genkit@1.28.0` + `@genkit-ai/google-genai@1.28.0`（`backend/package.json`）。
+  - one-command 启动已可用：
+    - full dev（backend+frontend，根 `.env` 自动加载，前端端口固定）：`npm run dev` / `npm run dev:ai`
+    - backend only：`npm --prefix backend run start` / `npm --prefix backend run start:ai`
+  - `AI_ANALYSIS_ENABLED=1` 模式下，已验证模型不可用时回退：`analysis.fallback=true` + `analysis.errorCode=AI_ANALYSIS_UNAVAILABLE`。
 
 ### 1.10 MVP Agent 执行定义（owner / 接口 / 失败码 / 重试 / 审计）
 

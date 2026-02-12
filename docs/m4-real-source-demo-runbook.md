@@ -46,17 +46,27 @@
 
 ## Phase A：就绪确认（10 分钟）
 
-### Step A1 启动 mock server
+### Step A0 安装依赖（首次）
 ```bash
-npx tsx backend/src/run-mock-server.ts
+npm run setup
 ```
 
-### Step A2 健康检查（建议走 Vite 代理）
-先启动前端：
+### Step A1 启动联调（默认）
 ```bash
-cd frontend && npm run dev
+npm run dev
 ```
-再检查：
+
+### Step A2（可选）启用 Genkit 模型分析路径
+```bash
+GEMINI_API_KEY=replace-me \
+AI_ANALYSIS_MODEL=gemini-2.5-flash \
+AI_ANALYSIS_TIMEOUT_MS=6000 \
+npm run dev:ai
+```
+
+> 若密钥不可用或模型调用失败，系统会自动回退到 mock analysis，并在 `analysis.fallback=true` 标识。
+
+### Step A3 健康检查（Vite 代理）
 ```bash
 curl -s http://127.0.0.1:5173/healthz
 ```
@@ -65,17 +75,18 @@ curl -s http://127.0.0.1:5173/healthz
 {"status":"ok"}
 ```
 
-> 若后端端口非 3000，可指定：
-```bash
-cd frontend && VITE_BACKEND_TARGET=http://127.0.0.1:<backend-port> npm run dev
+> 若后端端口非 3000，修改根目录 `.env`：
+```dotenv
+MOCK_SERVER_PORT=<backend-port>
+VITE_BACKEND_TARGET=http://127.0.0.1:<backend-port>
 ```
 
-### Step A3 展示“真实源接入状态”
+### Step A4 展示“真实源接入状态”
 不要求在现场暴露凭据，只展示：
 - readiness 文档中网络与权限项已勾选
 - 真实源连通性日志/截图链接（脱敏）
 
-> 记录动作：把 A1/A2/A3 证据贴到 `m4-real-integration-readiness-template.md`
+> 记录动作：把 A1/A2/A3/A4 证据贴到 `m4-real-integration-readiness-template.md`
 
 ---
 
@@ -90,6 +101,7 @@ curl -s -X POST http://127.0.0.1:5173/api/mock/cve/intake \
 预期重点：
 - `scenarioResult.approvalGate.status = PENDING`
 - `scenarioResult.approvalGate.action = OBSERVE`
+- `scenarioResult.analysis.text` 存在（模型开启时可为 MODEL；失败时回退 MOCK）
 
 ### Step B2 人工批准分支
 ```bash
@@ -184,7 +196,64 @@ curl -s -X POST http://127.0.0.1:5173/api/mock/scenario/payload \
 
 ---
 
-## 7. 附：快捷命令清单
+## 7. AI 模型分析路径演示（附加）
+
+> 目标：在不破坏主流程的前提下，演示 Genkit 模型分析可用性与降级能力。
+
+### Step 7.1 启动联调（AI 模式）
+```bash
+npm run dev:ai
+```
+
+> 默认从根目录 `.env` 读取 `GEMINI_API_KEY`、`AI_ANALYSIS_MODEL`、`AI_ANALYSIS_TIMEOUT_MS`。
+
+### Step 7.3 执行 payload 并观察分析字段
+```bash
+curl -s -X POST http://127.0.0.1:5173/api/mock/scenario/payload \
+  -H 'Content-Type: application/json' \
+  -d '{"scenarioId":"ACUTE_0DAY_PENDING_APPROVAL","mode":"POSITIVE","targetAsset":"corp-app-gateway-01"}'
+```
+
+观察点：
+- `analysis.text` 非空
+- `analysis.source` 为 `MODEL`（模型成功）或 `MOCK`（降级）
+- 若降级，检查 `analysis.fallback=true` 与 `analysis.errorCode`
+
+### Step 7.4 执行 SSE 并验证 complete 事件带 analysis
+```bash
+curl -s -N "http://127.0.0.1:5173/api/mock/scenario/stream?scenarioId=ACUTE_0DAY_PENDING_APPROVAL&mode=POSITIVE&targetAsset=corp-app-gateway-01"
+```
+
+观察点：
+- `event: complete` 的 `data.analysis` 存在
+- 前端 Execution Status 面板应更新 Enterprise Assessment 文本
+
+### Step 7.5 降级演示（关键）
+- 方法 A：关闭 `AI_ANALYSIS_ENABLED`
+- 方法 B：保持开启但提供不可用 key / 不安装 Genkit 依赖
+
+预期：
+- API 仍 `200`，主流程不失败
+- `analysis` 回退为 mock 语义（必要时带 `fallback/errorCode`）
+
+---
+
+## 8. 附：快捷命令清单
+
+### 安装依赖（首次）
+```bash
+npm run setup
+```
+
+### 启动联调（mock-only）
+```bash
+npm run dev
+```
+
+### 启动联调（model-attempt）
+```bash
+npm run dev:ai
+```
 
 ### Health
 ```bash

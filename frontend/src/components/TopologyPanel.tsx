@@ -88,7 +88,7 @@ export function TopologyPanel({
 
   return (
     <section className={`panel topology-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">2.1D Tactical Topology</h2>
+      <h2 className="panel-title">2.1D Enterprise Tactical Topology</h2>
 
       <div
         className={`topology-stage${isStreaming ? ' is-streaming' : ''} intensity-${animationIntensity.toLowerCase()}`}
@@ -108,7 +108,7 @@ export function TopologyPanel({
 
         <div className="topology-core" role="img" aria-label={`target asset ${targetAsset}`}>
           <span className="core-label">{targetAsset}</span>
-          <span className="core-sub">TARGET ASSET</span>
+          <span className="core-sub">TARGET SERVICE</span>
         </div>
 
         {nodes.map((node) => {

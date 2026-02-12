@@ -16,6 +16,18 @@ This contract is for local/mock integration only.
 Quick start guide:
 - `docs/quickstart-mock.md`
 
+Runtime packages:
+- root: `package.json` (orchestration scripts)
+- backend: `backend/package.json`
+
+one-command scripts:
+- full dev (backend + frontend, auto-load root `.env`, fixed frontend port):
+  - `npm run dev`
+  - `npm run dev:ai`
+- backend only:
+  - `npm --prefix backend run start`
+  - `npm --prefix backend run start:ai`
+
 ### 2.1 Programmatic start
 
 ```ts
@@ -32,6 +44,18 @@ const server = startMockServer({
 - `POST /api/mock/scenario/payload`
 - `POST /api/mock/cve/intake`
 - `GET /api/mock/scenario/stream`
+
+### 2.3 Optional Genkit analysis enrichment flags
+- `AI_ANALYSIS_ENABLED`:
+  - `1` / `true` => attempt Genkit model analysis
+  - other values => mock analysis only
+- `AI_ANALYSIS_MODEL` (default: `gemini-2.5-flash`)
+- `AI_ANALYSIS_TIMEOUT_MS` (default: `6000`)
+- `GEMINI_API_KEY` (required for Google GenAI model path)
+
+Behavior contract:
+- API always returns `ScenarioResult` even when model path fails.
+- fallback behavior is explicit in `analysis.fallback=true` and `analysis.errorCode`.
 
 ---
 

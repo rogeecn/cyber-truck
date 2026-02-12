@@ -50,7 +50,7 @@ export function TimelinePanel({ events, maxItems, compactMode }: TimelinePanelPr
 
   return (
     <section className={`panel timeline-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">Realtime Timeline</h2>
+      <h2 className="panel-title">Enterprise Realtime Timeline</h2>
       <div className="timeline-list">
         {limitedEvents.map((event) => (
           <article key={event.id} className={`timeline-item type-${event.type}`}>

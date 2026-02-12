@@ -37,3 +37,7 @@ declare module 'node:url' {
     searchParams: URLSearchParamsLike;
   }
 }
+
+declare const process: {
+  env: Record<string, string | undefined>;
+};

@@ -42,7 +42,7 @@ export function ScenarioControls({
 
   return (
     <section className="panel control-panel">
-      <h2 className="panel-title">Scenario Control</h2>
+      <h2 className="panel-title">Enterprise Scenario Control</h2>
 
       <div className="control-grid">
         <label className="control-group">
@@ -76,7 +76,7 @@ export function ScenarioControls({
         </label>
 
         <label className="control-group">
-          <span>Target Asset</span>
+          <span>Target Service / Asset</span>
           <input
             type="text"
             value={config.targetAsset}

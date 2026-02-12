@@ -1,0 +1,23 @@
+{
+  "name": "backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx src/run-mock-server.ts",
+    "start:ai": "AI_ANALYSIS_ENABLED=1 tsx src/run-mock-server.ts",
+    "dev": "tsx watch src/run-mock-server.ts"
+  },
+  "dependencies": {
+    "@genkit-ai/google-genai": "1.28.0",
+    "genkit": "1.28.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -2,25 +2,68 @@
 
 ## 1) Start Mock Server
 
-Use any available TypeScript runner in your environment.
+Install dependencies once:
 
-### Option A: tsx
 ```bash
-npx tsx backend/src/run-mock-server.ts
+npm run setup
 ```
 
-### Option B: ts-node
+(Equivalent to `npm --prefix backend install && npm --prefix frontend install`.)
+
+Create root env from template:
+
 ```bash
-npx ts-node backend/src/run-mock-server.ts
+cp .env.example .env
+```
+
+> Backend-only env template remains available at `backend/.env.example`.
+
+### Option A: one-command full dev (backend + frontend via root .env)
+```bash
+npm run dev
+```
+
+### Option B: one-command full dev with AI model-attempt (via root .env)
+```bash
+npm run dev:ai
+```
+
+> `npm run dev` / `npm run dev:ai` will load `.env` automatically and enforce fixed frontend port (`VITE_DEV_PORT`, default `5173`).
+
+### Option C: backend-only mock start
+```bash
+npm --prefix backend run start
+```
+
+### Option D: backend-only model-attempt start
+```bash
+GEMINI_API_KEY=replace-me \
+AI_ANALYSIS_MODEL=gemini-2.5-flash \
+AI_ANALYSIS_TIMEOUT_MS=6000 \
+npm --prefix backend run start:ai
 ```
 
 Optional env vars:
 - `MOCK_SERVER_HOST` (default `0.0.0.0`)
 - `MOCK_SERVER_PORT` (default `3000`)
+- `AI_ANALYSIS_ENABLED` (`1` or `true` to enable Genkit model attempt)
+- `AI_ANALYSIS_MODEL` (default `gemini-2.5-flash`)
+- `AI_ANALYSIS_TIMEOUT_MS` (default `6000`)
+- `GEMINI_API_KEY` (needed only when model attempt is enabled)
 
-Example:
-```bash
-MOCK_SERVER_HOST=127.0.0.1 MOCK_SERVER_PORT=3001 npx tsx backend/src/run-mock-server.ts
+Custom host/port example (edit `.env`):
+```dotenv
+MOCK_SERVER_HOST=127.0.0.1
+MOCK_SERVER_PORT=3001
+VITE_DEV_PORT=5173
+VITE_BACKEND_TARGET=http://127.0.0.1:3001
+```
+
+Custom model-attempt example (edit `.env`):
+```dotenv
+GEMINI_API_KEY=replace-me
+AI_ANALYSIS_MODEL=gemini-2.5-flash
+AI_ANALYSIS_TIMEOUT_MS=6000
 ```
 
 ---
@@ -33,9 +76,9 @@ curl -s http://127.0.0.1:3000/healthz
 ```
 
 ### Option B: Via Vite proxy (recommended for frontend联调)
-先启动前端：
+先启动根目录联调：
 ```bash
-cd frontend && npm run dev
+npm run dev
 ```
 再检查：
 ```bash

@@ -3,6 +3,7 @@ import {
   ApprovalGate,
   ApprovalStatus,
   MockScenarioConfig,
+  ScenarioAnalysis,
   ScenarioId,
   ScenarioMode,
   UnifiedInteractionResponse
@@ -19,6 +20,7 @@ export interface ScenarioResult {
   interactions: UnifiedInteractionResponse[];
   approvalGate: ApprovalGate;
   summary: string;
+  analysis?: ScenarioAnalysis;
 }
 
 function summarize(
@@ -29,6 +31,35 @@ function summarize(
   const maxRisk = interactions.reduce((max, item) => (item.risk.score > max ? item.risk.score : max), 0);
   const state = mode === ScenarioMode.POSITIVE ? 'threat-confirmed' : 'benign-validated';
   return `${state}; interactions=${interactions.length}; maxRisk=${maxRisk}; approval=${approvalGate.status}`;
+}
+
+function buildMockAnalysis(
+  scenarioId: ScenarioId,
+  mode: ScenarioMode,
+  targetAsset: string,
+  interactions: UnifiedInteractionResponse[],
+  approvalGate: ApprovalGate
+): ScenarioAnalysis {
+  const topRisks = [...interactions]
+    .sort((left, right) => right.risk.score - left.risk.score)
+    .slice(0, 2)
+    .map((item) => `${item.metadata.source}:${item.risk.level}/${item.risk.score}`)
+    .join(', ');
+
+  const threatState = mode === ScenarioMode.POSITIVE ? 'elevated threat signals' : 'benign baseline signals';
+  const recommendation = approvalGate.action === 'BLOCK'
+    ? 'execute containment workflow'
+    : approvalGate.action === 'OBSERVE'
+      ? 'continue observation and require approver confirmation'
+      : 'keep monitoring without active blocking';
+
+  return {
+    source: 'MOCK',
+    model: 'rule-engine:mock-summary-v1',
+    text: `Enterprise ops assessment for ${targetAsset}: ${threatState}; key evidence=${topRisks || 'none'}; recommended action=${recommendation}.`,
+    generatedAt: new Date().toISOString(),
+    confidence: mode === ScenarioMode.POSITIVE ? 0.82 : 0.7
+  };
 }
 
 function getApprovalStatus(scenarioId: ScenarioId, mode: ScenarioMode): ApprovalStatus {
@@ -152,7 +183,8 @@ export class MockBuilder {
       targetAsset,
       interactions: finalizedInteractions,
       approvalGate,
-      summary: summarize(mode, finalizedInteractions, approvalGate)
+      summary: summarize(mode, finalizedInteractions, approvalGate),
+      analysis: buildMockAnalysis(scenarioId, mode, targetAsset, finalizedInteractions, approvalGate)
     };
   }
 }

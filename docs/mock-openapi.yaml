@@ -426,6 +426,32 @@ components:
           $ref: '#/components/schemas/UnifiedVisualHint'
         status:
           $ref: '#/components/schemas/UnifiedStatus'
+    ScenarioAnalysis:
+      type: object
+      required:
+        - source
+        - model
+        - text
+        - generatedAt
+      properties:
+        source:
+          type: string
+          enum:
+            - MOCK
+            - MODEL
+        model:
+          type: string
+        text:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+        confidence:
+          type: number
+        fallback:
+          type: boolean
+        errorCode:
+          type: string
     ScenarioResult:
       type: object
       required:
@@ -450,6 +476,8 @@ components:
           $ref: '#/components/schemas/ApprovalGate'
         summary:
           type: string
+        analysis:
+          $ref: '#/components/schemas/ScenarioAnalysis'
     ErrorResponse:
       type: object
       required:

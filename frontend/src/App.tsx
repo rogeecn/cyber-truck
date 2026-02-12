@@ -54,13 +54,13 @@ function buildFallbackEvents(result: ScenarioResult): ScenarioStreamEvent[] {
       timestamp: new Date(now).toISOString(),
       traceId,
       data: {
-        agent: 'flow-coordinator',
-        message: `Running ${result.scenarioId} in fallback payload mode`,
+        message: `Payload fallback engaged for ${result.scenarioId} on ${result.targetAsset}`,
         scenarioId: result.scenarioId,
         mode: result.mode
       }
     }
   ];
+
 
   result.interactions.forEach((interaction, index) => {
     const offset = (index + 1) * 300;
@@ -117,7 +117,8 @@ function buildFallbackEvents(result: ScenarioResult): ScenarioStreamEvent[] {
       scenarioId: result.scenarioId,
       mode: result.mode,
       targetAsset: result.targetAsset,
-      interactionsCount: result.interactions.length
+      interactionsCount: result.interactions.length,
+      analysis: result.analysis
     }
   });
 
@@ -157,15 +158,16 @@ export default function App(): JSX.Element {
   const [config, setConfig] = useState<MockScenarioConfig>({
     scenarioId: 'ACUTE_0DAY_BLOCK',
     mode: ScenarioMode.POSITIVE,
-    targetAsset: '10.10.10.5'
+    targetAsset: 'corp-app-gateway-01'
   });
 
   const [interactions, setInteractions] = useState<UnifiedInteractionResponse[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<ScenarioStreamEvent[]>([]);
   const [approvalGate, setApprovalGate] = useState<ApprovalGate | null>(null);
   const [summary, setSummary] = useState<string>('No scenario executed yet.');
-  const [latestThought, setLatestThought] = useState<string>('Waiting for scenario trigger...');
-  const [latestAction, setLatestAction] = useState<string>('No actions executed.');
+  const [analysisText, setAnalysisText] = useState<string>('Enterprise operations assessment is awaiting scenario execution.');
+  const [latestThought, setLatestThought] = useState<string>('Waiting for enterprise scenario trigger...');
+  const [latestAction, setLatestAction] = useState<string>('No operational actions executed.');
   const [progress, setProgress] = useState<number>(0);
   const [investigationSource, setInvestigationSource] = useState<string | null>(null);
 
@@ -184,6 +186,7 @@ export default function App(): JSX.Element {
   const [nightShift, setNightShift] = useState<boolean>(defaultNightShift);
   const [reduceMotion, setReduceMotion] = useState<boolean>(false);
   const [selectedSource, setSelectedSource] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
 
   const [cognitivePolicy, setCognitivePolicy] = useState<CognitiveLoadPolicy>({
     maxTimelineItems: 36,
@@ -193,6 +196,7 @@ export default function App(): JSX.Element {
   });
 
   const eventSourceRef = useRef<EventSource | null>(null);
+  const settingsShellRef = useRef<HTMLDivElement | null>(null);
   const expectedCloseRef = useRef<boolean>(false);
   const receivedStreamEventRef = useRef<boolean>(false);
   const fallbackTriggeredRef = useRef<boolean>(false);
@@ -342,6 +346,34 @@ export default function App(): JSX.Element {
   }, [closeStream]);
 
   useEffect(() => {
+    if (!isSettingsOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent): void => {
+      if (settingsShellRef.current?.contains(event.target as Node)) {
+        return;
+      }
+
+      setIsSettingsOpen(false);
+    };
+
+    const handleEscape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setIsSettingsOpen(false);
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleEscape);
+
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [isSettingsOpen]);
+
+  useEffect(() => {
     if (selectedSource === null) {
       if (interactions.length > 0) {
         setSelectedSource(interactions[0].metadata.source);
@@ -359,6 +391,7 @@ export default function App(): JSX.Element {
     setInteractions(result.interactions);
     setApprovalGate(result.approvalGate);
     setSummary(result.summary);
+    setAnalysisText(result.analysis?.text ?? result.summary);
     const primarySource = result.interactions[0]?.metadata.source ?? null;
     setSelectedSource(primarySource);
     setInvestigationSource(primarySource);
@@ -423,7 +456,8 @@ export default function App(): JSX.Element {
     setTimelineEvents([]);
     setInteractions([]);
     setApprovalGate(null);
-    setSummary('Streaming scenario execution...');
+    setSummary('Streaming enterprise scenario execution...');
+    setAnalysisText('Model analysis is warming up for this enterprise scenario.');
     setProgress(0);
     setLatestThought('Connecting to realtime stream...');
     setLatestAction('Awaiting first action event...');
@@ -488,6 +522,7 @@ export default function App(): JSX.Element {
         if (event.type === 'complete') {
           setApprovalGate(event.data.approvalGate);
           setSummary(event.data.summary);
+          setAnalysisText(event.data.analysis?.text ?? event.data.summary);
           setProgress(100);
           expectedCloseRef.current = true;
           setStreamState('idle');
@@ -557,47 +592,55 @@ export default function App(): JSX.Element {
       <header className="app-header">
         <div>
           <p className="kicker">QAX-AICC</p>
-          <h1>Cyber Truck Command Surface</h1>
+          <h1>Cyber Truck Enterprise Operations Surface</h1>
         </div>
-        <div className={`stream-indicator stream-${streamState}`}>
-          Stream: {streamState.toUpperCase()}
+
+        <div className="header-controls">
+          <div className={`stream-indicator stream-${streamState}`}>
+            Stream: {streamState.toUpperCase()}
+          </div>
+
+          <div className="settings-shell" ref={settingsShellRef}>
+            <button
+              type="button"
+              className="settings-toggle"
+              aria-haspopup="dialog"
+              aria-expanded={isSettingsOpen}
+              aria-controls="experience-controls-popup"
+              onClick={() => setIsSettingsOpen((previous) => !previous)}
+            >
+              Settings
+            </button>
+
+            {isSettingsOpen && (
+              <div className="settings-popover" id="experience-controls-popup" role="dialog" aria-label="Experience controls">
+                <ExperienceControls
+                  soundEnabled={soundEnabled}
+                  emergencyMute={emergencyMute}
+                  headphoneMode={headphoneMode}
+                  nightShift={nightShift}
+                  reduceMotion={reduceMotion}
+                  policy={cognitivePolicy}
+                  onToggleSound={() => {
+                    primeAudio();
+                    setSoundEnabled((previous) => !previous);
+                  }}
+                  onToggleEmergencyMute={() => setEmergencyMute((previous) => !previous)}
+                  onToggleHeadphoneMode={() => setHeadphoneMode((previous) => !previous)}
+                  onToggleNightShift={() => setNightShift((previous) => !previous)}
+                  onToggleReduceMotion={() => setReduceMotion((previous) => !previous)}
+                  onPolicyChange={setCognitivePolicy}
+                />
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="app-grid">
-        <aside className="left-column">
-          <ScenarioControls
-            config={config}
-            isLoading={isLoading}
-            isStreaming={isStreaming}
-            onChange={setConfig}
-            onRunOnce={() => void runOnce(false)}
-            onStartStream={handleStartStream}
-            onStopStream={handleStopStream}
-          />
+      {error && <div className="panel error-panel">{error}</div>}
 
-          <ExperienceControls
-            soundEnabled={soundEnabled}
-            emergencyMute={emergencyMute}
-            headphoneMode={headphoneMode}
-            nightShift={nightShift}
-            reduceMotion={reduceMotion}
-            policy={cognitivePolicy}
-            onToggleSound={() => {
-              primeAudio();
-              setSoundEnabled((previous) => !previous);
-            }}
-            onToggleEmergencyMute={() => setEmergencyMute((previous) => !previous)}
-            onToggleHeadphoneMode={() => setHeadphoneMode((previous) => !previous)}
-            onToggleNightShift={() => setNightShift((previous) => !previous)}
-            onToggleReduceMotion={() => setReduceMotion((previous) => !previous)}
-            onPolicyChange={setCognitivePolicy}
-          />
-
-          {error && <div className="panel error-panel">{error}</div>}
-        </aside>
-
-        <section className="right-column">
+      <main className="main-stack">
+        <section className="top-stack">
           <TopologyPanel
             targetAsset={config.targetAsset}
             interactions={sortedInteractions}
@@ -613,23 +656,8 @@ export default function App(): JSX.Element {
             }}
           />
 
-          <StatusPanel
-            summary={summary}
-            latestThought={latestThought}
-            latestAction={latestAction}
-            progress={progress}
-            approvalGate={approvalGate}
-            interactionsCount={sortedInteractions.length}
-          />
-
-          <EvidencePanel
-            interactions={sortedInteractions}
-            maxCards={cognitivePolicy.maxEvidenceCards}
-            compactMode={cognitivePolicy.compactMode}
-          />
-
           <section className="panel attack-panel">
-            <h2 className="panel-title">ATT&CK Mapping</h2>
+            <h2 className="panel-title">Enterprise ATT&CK Mapping</h2>
             <div className="attack-list">
               {attackInsights.map((item) => (
                 <article key={`${item.source}:${item.tactic}`} className="attack-item">
@@ -643,27 +671,59 @@ export default function App(): JSX.Element {
               ))}
             </div>
           </section>
+        </section>
 
-          <section className="panel drilldown-panel-v2">
-            <h2 className="panel-title">Investigation Drilldown</h2>
-            {investigationInteraction ? (
-              <>
-                <p>
-                  One-click investigation active for <strong>{investigationInteraction.metadata.source}</strong>
-                </p>
-                <p>{investigationInteraction.status.message}</p>
-                <p>trace: {investigationInteraction.trace.traceId}</p>
-              </>
-            ) : (
-              <p>Click any topology node to start investigation drilldown.</p>
-            )}
-          </section>
+        <section className="middle-stack">
+          <StatusPanel
+            summary={summary}
+            analysisText={analysisText}
+            latestThought={latestThought}
+            latestAction={latestAction}
+            progress={progress}
+            approvalGate={approvalGate}
+            interactionsCount={sortedInteractions.length}
+            streamState={streamState}
+          />
 
           <TimelinePanel
             events={timelineEvents}
             maxItems={cognitivePolicy.maxTimelineItems}
             compactMode={cognitivePolicy.compactMode}
           />
+
+          <EvidencePanel
+            interactions={sortedInteractions}
+            maxCards={cognitivePolicy.maxEvidenceCards}
+            compactMode={cognitivePolicy.compactMode}
+          />
+        </section>
+
+        <section className="bottom-stack">
+          <ScenarioControls
+            config={config}
+            isLoading={isLoading}
+            isStreaming={isStreaming}
+            onChange={setConfig}
+            onRunOnce={() => void runOnce(false)}
+            onStartStream={handleStartStream}
+            onStopStream={handleStopStream}
+          />
+
+          <section className="panel drilldown-panel-v2">
+            <h2 className="panel-title">Enterprise Investigation Drilldown</h2>
+            {investigationInteraction ? (
+              <>
+                <p>
+                  Investigation active for <strong>{investigationInteraction.metadata.source}</strong> on{' '}
+                  <strong>{config.targetAsset}</strong>
+                </p>
+                <p>{investigationInteraction.status.message}</p>
+                <p>trace: {investigationInteraction.trace.traceId}</p>
+              </>
+            ) : (
+              <p>Click any topology node to start enterprise investigation drilldown.</p>
+            )}
+          </section>
         </section>
       </main>
     </div>

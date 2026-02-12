@@ -101,6 +101,16 @@ export interface ApprovalGate {
   decidedAt?: string;
 }
 
+export interface ScenarioAnalysis {
+  source: 'MOCK' | 'MODEL';
+  model: string;
+  text: string;
+  generatedAt: string;
+  confidence?: number;
+  fallback?: boolean;
+  errorCode?: string;
+}
+
 export interface MockScenarioConfig {
   scenarioId: ScenarioId;
   mode: ScenarioMode;

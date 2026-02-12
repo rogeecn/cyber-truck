@@ -16,7 +16,7 @@ export function EvidencePanel({ interactions, maxCards, compactMode }: EvidenceP
 
   return (
     <section className={`panel evidence-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">Evidence Feed</h2>
+      <h2 className="panel-title">Enterprise Evidence Feed</h2>
       <div className="evidence-list">
         {limited.map((interaction) => (
           <article

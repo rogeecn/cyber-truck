@@ -109,6 +109,16 @@ export interface MockScenarioConfig {
   decision?: ApprovalDecision;
 }
 
+export interface ScenarioAnalysis {
+  source: 'MOCK' | 'MODEL';
+  model: string;
+  text: string;
+  generatedAt: string;
+  confidence?: number;
+  fallback?: boolean;
+  errorCode?: string;
+}
+
 export interface ScenarioResult {
   scenarioId: ScenarioId;
   mode: ScenarioMode;
@@ -116,6 +126,7 @@ export interface ScenarioResult {
   interactions: UnifiedInteractionResponse[];
   approvalGate: ApprovalGate;
   summary: string;
+  analysis?: ScenarioAnalysis;
 }
 
 export type StreamEventType = 'thought' | 'action' | 'progress' | 'evidence' | 'complete';
@@ -170,6 +181,7 @@ export interface CompleteData {
   mode: ScenarioMode;
   targetAsset: string;
   interactionsCount: number;
+  analysis?: ScenarioAnalysis;
 }
 
 export type EvidenceStreamEvent = StreamEventBase<'evidence', EvidenceData>;

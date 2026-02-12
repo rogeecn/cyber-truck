@@ -1,7 +1,11 @@
-import { MockBuilder } from './builder/mock-builder';
-import { ApprovalDecision, ScenarioId, ScenarioMode } from './types/unified-contract';
+import { MockBuilder, ScenarioResult } from './builder/mock-builder';
+import { getGenkitHandle } from './genkit';
+import { ApprovalDecision, ScenarioAnalysis, ScenarioId, ScenarioMode } from './types/unified-contract';
 
 declare function require(moduleName: string): unknown;
+declare const process: {
+  env: Record<string, string | undefined>;
+};
 type TimerHandle = unknown;
 declare function setTimeout(handler: () => void, timeout: number): TimerHandle;
 declare function clearTimeout(handle: TimerHandle): void;
@@ -52,6 +56,156 @@ interface CveIntakeRequest {
 interface ErrorResponse {
   code: string;
   message: string;
+}
+
+interface AnalysisContext {
+  scenarioId: ScenarioId;
+  mode: ScenarioMode;
+  targetAsset: string;
+  summary: string;
+  approvalGate: {
+    status: string;
+    action: string;
+    reason: string;
+  };
+  interactions: Array<{
+    source: string;
+    riskLevel: string;
+    riskScore: number;
+    state: string;
+    message: string;
+  }>;
+}
+
+function parsePositiveInteger(raw: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(raw ?? '', 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+
+  return fallback;
+}
+
+const ANALYSIS_TIMEOUT_MS = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 6000);
+const DEFAULT_MODEL_ID = process.env.AI_ANALYSIS_MODEL ?? 'gemini-2.5-flash';
+
+function isAnalysisEnabled(): boolean {
+  const raw = process.env.AI_ANALYSIS_ENABLED?.toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
+function buildAnalysisContext(result: ScenarioResult): AnalysisContext {
+  return {
+    scenarioId: result.scenarioId,
+    mode: result.mode,
+    targetAsset: result.targetAsset,
+    summary: result.summary,
+    approvalGate: {
+      status: result.approvalGate.status,
+      action: result.approvalGate.action,
+      reason: result.approvalGate.reason
+    },
+    interactions: result.interactions.map((item) => ({
+      source: item.metadata.source,
+      riskLevel: item.risk.level,
+      riskScore: item.risk.score,
+      state: item.status.state,
+      message: item.status.message
+    }))
+  };
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutCode: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new HttpError(503, timeoutCode, `AI analysis timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch((error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+}
+
+async function generateModelAnalysis(result: ScenarioResult): Promise<ScenarioAnalysis> {
+  const genkit = getGenkitHandle();
+  if (genkit === null) {
+    throw new HttpError(503, 'AI_ANALYSIS_UNAVAILABLE', 'Genkit runtime unavailable or not configured');
+  }
+
+  const prompt = [
+    'You are a SOC operations analyst for enterprise operations.',
+    'Given the JSON context, output one concise paragraph with:',
+    '1) risk posture, 2) likely blast-radius scope, 3) immediate recommended operator action.',
+    'Avoid markdown and avoid bullet points.',
+    `Context JSON: ${JSON.stringify(buildAnalysisContext(result))}`
+  ].join('\n');
+
+  const response = await withTimeout(
+    genkit.generate({
+      model: genkit.model,
+      prompt,
+      config: {
+        temperature: 0.2
+      }
+    }),
+    ANALYSIS_TIMEOUT_MS,
+    'AI_ANALYSIS_TIMEOUT'
+  );
+
+  const text = response.text?.trim();
+  if (typeof text !== 'string' || text.length === 0) {
+    throw new HttpError(502, 'AI_ANALYSIS_EMPTY', 'AI analysis returned empty text');
+  }
+
+  return {
+    source: 'MODEL',
+    model: DEFAULT_MODEL_ID,
+    text,
+    generatedAt: new Date().toISOString(),
+    confidence: 0.78
+  };
+}
+
+function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
+  return result.analysis ?? {
+    source: 'MOCK',
+    model: 'rule-engine:mock-summary-v1',
+    text: result.summary,
+    generatedAt: new Date().toISOString()
+  };
+}
+
+async function enrichAnalysis(result: ScenarioResult): Promise<ScenarioResult> {
+  if (!isAnalysisEnabled()) {
+    return result;
+  }
+
+  try {
+    const analysis = await generateModelAnalysis(result);
+    return {
+      ...result,
+      analysis
+    };
+  } catch (error) {
+    const code = error instanceof HttpError ? error.code : 'AI_ANALYSIS_ERROR';
+    const fallback = buildMockFallbackAnalysis(result);
+
+    return {
+      ...result,
+      analysis: {
+        ...fallback,
+        fallback: true,
+        errorCode: code
+      }
+    };
+  }
 }
 
 class HttpError extends Error {
@@ -155,7 +309,8 @@ async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse):
     request.targetAsset,
     request.decision
   );
-  sendJson(res, 200, result);
+  const enriched = await enrichAnalysis(result);
+  sendJson(res, 200, enriched);
 }
 
 function isCveId(value: unknown): value is string {
@@ -202,12 +357,12 @@ async function handleCveIntake(req: IncomingMessage, res: ServerResponse): Promi
   const json = parseJson(raw);
   const request = validateCveIntake(json);
 
-  const scenarioResult = MockBuilder.build(
+  const scenarioResult = await enrichAnalysis(MockBuilder.build(
     'ACUTE_0DAY_CVE_INTAKE',
     ScenarioMode.POSITIVE,
     request.targetAsset,
     request.decision
-  );
+  ));
 
   const severity = scenarioResult.interactions.reduce((max, interaction) => {
     return interaction.risk.score > max ? interaction.risk.score : max;
@@ -314,7 +469,8 @@ function buildStreamEvents(
     scenarioId: result.scenarioId,
     mode: result.mode,
     targetAsset: result.targetAsset,
-    interactionsCount: result.interactions.length
+    interactionsCount: result.interactions.length,
+    analysis: result.analysis
   }));
 
   return events;
@@ -326,9 +482,11 @@ function writeStreamEvent(res: ServerResponse, event: StreamEvent): void {
   res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
 
-function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerResponse): void {
+async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const request = parseQueryRequest(url);
-  const result = MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision);
+  const result = await enrichAnalysis(
+    MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision)
+  );
   const events = buildStreamEvents(request, result);
 
   res.statusCode = 200;
@@ -421,7 +579,7 @@ export function startMockServer(options: MockServerOptions = {}): Server {
       }
 
       if (method === 'GET' && url.pathname === '/api/mock/scenario/stream') {
-        handleScenarioStream(url, req, res);
+        await handleScenarioStream(url, req, res);
         return;
       }
 

@@ -72,6 +72,7 @@ interface ScenarioResult {
   interactions: UnifiedInteractionResponse[];
   approvalGate: ApprovalGate;
   summary: string;
+  analysis?: ScenarioAnalysis;
 }
 
 interface ApprovalGate {
@@ -82,6 +83,16 @@ interface ApprovalGate {
   approver?: string;
   decidedAt?: string;
 }
+
+interface ScenarioAnalysis {
+  source: 'MOCK' | 'MODEL';
+  model: string;
+  text: string;
+  generatedAt: string;
+  confidence?: number;
+  fallback?: boolean;
+  errorCode?: string;
+}
 ```
 
 `interactions[]` follows unified schema:
@@ -91,6 +102,13 @@ interface ApprovalGate {
 - `trace`
 - `visual_hint`
 - `status`
+
+`analysis` semantics:
+- default behavior returns mock analysis (`source=MOCK`).
+- when `AI_ANALYSIS_ENABLED=1` and Genkit runtime is available, server attempts model analysis (`source=MODEL`).
+- if model path fails or times out, response still succeeds with fallback mock analysis and marks:
+  - `analysis.fallback = true`
+  - `analysis.errorCode = AI_ANALYSIS_*`
 
 ---
 
@@ -112,6 +130,24 @@ interface ApprovalGate {
 ---
 
 ## 6. Usage Examples
+
+### 6.0 Optional AI analysis env flags
+
+```bash
+# Enable Genkit model analysis path
+AI_ANALYSIS_ENABLED=1
+
+# Optional: model id and timeout (ms)
+AI_ANALYSIS_MODEL=gemini-2.5-flash
+AI_ANALYSIS_TIMEOUT_MS=6000
+
+# Required by Google GenAI plugin path
+GEMINI_API_KEY=<your-key>
+```
+
+Notes:
+- This repository currently does not include a backend package manifest with Genkit dependencies.
+- If Genkit packages are not installed, backend degrades gracefully to mock analysis.
 
 ### 6.1 Threat confirmed, auto-block path
 

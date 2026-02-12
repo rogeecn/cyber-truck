@@ -3,9 +3,6 @@ import type { ApprovalGate } from '../types/unified-contract';
 
 interface StatusPanelProps {
   summary: string;
-  analysisText: string;
-  latestThought: string;
-  latestAction: string;
   progress: number;
   approvalGate: ApprovalGate | null;
   interactionsCount: number;
@@ -14,9 +11,6 @@ interface StatusPanelProps {
 
 export function StatusPanel({
   summary,
-  analysisText,
-  latestThought,
-  latestAction,
   progress,
   approvalGate,
   interactionsCount,
@@ -34,51 +28,36 @@ export function StatusPanel({
 
   return (
     <section className={`panel status-panel status-tone-${statusTone} progress-tone-${progressTone} stream-tone-${streamState}`}>
-      <h2 className="panel-title">Enterprise Execution Status</h2>
+      <h2 className="panel-title">ENTERPRISE EXECUTION STATUS</h2>
 
-      <div className="status-grid">
-        <div className="status-item status-metric progress-metric">
-          <span className="label">Progress</span>
+      <div className="status-grid-mini compact-status-grid">
+        <div className="status-mini-item">
+          <span className="label">进度</span>
           <span className="value">{progress}%</span>
           <div className="progress-bar" aria-hidden="true">
             <span style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} />
           </div>
         </div>
 
-        <div className="status-item status-metric">
-          <span className="label">Signals</span>
+        <div className="status-mini-item">
+          <span className="label">信号</span>
           <span className="value">{interactionsCount}</span>
         </div>
 
-        <div className="status-item status-metric">
-          <span className="label">Approval</span>
+        <div className="status-mini-item">
+          <span className="label">审批</span>
           <span className="value">{approvalGate?.status ?? 'PENDING_INPUT'}</span>
         </div>
 
-        <div className="status-item status-metric">
-          <span className="label">Action</span>
+        <div className="status-mini-item">
+          <span className="label">动作</span>
           <span className="value">{approvalGate?.action ?? 'NONE'}</span>
         </div>
       </div>
 
-      <div className="message-box highlight-box" aria-live="polite">
-        <span className="label">Enterprise Assessment</span>
-        <p>{analysisText}</p>
-      </div>
-
-      <div className="message-box">
-        <span className="label">Summary</span>
+      <div className="message-box compact-summary-box" aria-live="polite">
+        <span className="label">摘要</span>
         <p>{summary}</p>
-      </div>
-
-      <div className="message-box">
-        <span className="label">Thought</span>
-        <p>{latestThought}</p>
-      </div>
-
-      <div className="message-box">
-        <span className="label">Action</span>
-        <p>{latestAction}</p>
       </div>
     </section>
   );

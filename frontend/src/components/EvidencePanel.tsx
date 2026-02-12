@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
 import type {
   ActionStreamEvent,
-  ApprovalGate,
   CompleteStreamEvent,
   EvidenceStreamEvent,
   ProgressStreamEvent,
@@ -11,37 +10,25 @@ import type {
 } from '../types/unified-contract';
 
 interface EvidencePanelProps {
-  summary: string;
-  analysisText: string;
-  latestThought: string;
-  latestAction: string;
-  progress: number;
-  approvalGate: ApprovalGate | null;
   streamState: 'idle' | 'connecting' | 'active';
   timelineEvents: ScenarioStreamEvent[];
   interactions: UnifiedInteractionResponse[];
-  investigationInteraction: UnifiedInteractionResponse | null;
-  targetAsset: string;
   compactMode: boolean;
   analysisCompletedTick: number;
 }
 
-type ModuleId = 'status' | 'timeline' | 'evidence' | 'drilldown';
+type ModuleId = 'timeline' | 'evidence';
 
-const moduleOrder: ModuleId[] = ['status', 'timeline', 'evidence', 'drilldown'];
+const moduleOrder: ModuleId[] = ['timeline', 'evidence'];
 
 const moduleTitleMap: Record<ModuleId, string> = {
-  status: 'ENTERPRISE EXECUTION STATUS',
   timeline: 'ENTERPRISE REALTIME TIMELINE',
-  evidence: 'ENTERPRISE EVIDENCE FEED',
-  drilldown: 'ENTERPRISE INVESTIGATION DRILLDOWN'
+  evidence: 'ENTERPRISE EVIDENCE FEED'
 };
 
 const moduleIconMap: Record<ModuleId, string> = {
-  status: '🧠',
   timeline: '⏱',
-  evidence: '🔍',
-  drilldown: '🛰'
+  evidence: '🔍'
 };
 
 function getStreamEventMessage(event: ScenarioStreamEvent): string {
@@ -66,38 +53,6 @@ function getStreamEventMessage(event: ScenarioStreamEvent): string {
   return (event as CompleteStreamEvent).data.summary;
 }
 
-function getApprovalStatusLabel(approvalGate: ApprovalGate | null): string {
-  if (approvalGate?.status === 'APPROVED') {
-    return '已批准';
-  }
-
-  if (approvalGate?.status === 'REJECTED') {
-    return '已驳回';
-  }
-
-  if (approvalGate?.status === 'PENDING') {
-    return '待审批';
-  }
-
-  if (approvalGate?.status === 'NOT_REQUIRED') {
-    return '无需审批';
-  }
-
-  return '等待中';
-}
-
-function getActionLabel(approvalGate: ApprovalGate | null): string {
-  if (approvalGate?.action === 'BLOCK') {
-    return '阻断';
-  }
-
-  if (approvalGate?.action === 'OBSERVE') {
-    return '观察';
-  }
-
-  return '无动作';
-}
-
 function getAgentIcon(interaction: UnifiedInteractionResponse | null, fallback: string): string {
   if (interaction?.visual_hint.icon && interaction.visual_hint.icon.trim().length > 0) {
     return interaction.visual_hint.icon;
@@ -106,35 +61,35 @@ function getAgentIcon(interaction: UnifiedInteractionResponse | null, fallback: 
   return fallback;
 }
 
+function getStreamStateLabel(streamState: 'idle' | 'connecting' | 'active'): string {
+  if (streamState === 'active') {
+    return '运行中';
+  }
+
+  if (streamState === 'connecting') {
+    return '连接中';
+  }
+
+  return '待机';
+}
+
 export function EvidencePanel({
-  summary,
-  analysisText,
-  latestThought,
-  latestAction,
-  progress,
-  approvalGate,
   streamState,
   timelineEvents,
   interactions,
-  investigationInteraction,
-  targetAsset,
   compactMode,
   analysisCompletedTick
 }: EvidencePanelProps): JSX.Element {
   const [collapsedModules, setCollapsedModules] = useState<Record<ModuleId, boolean>>({
-    status: false,
     timeline: false,
-    evidence: false,
-    drilldown: false
+    evidence: false
   });
 
   useEffect(() => {
     if (streamState === 'connecting') {
       setCollapsedModules({
-        status: false,
         timeline: false,
-        evidence: false,
-        drilldown: false
+        evidence: false
       });
     }
   }, [streamState]);
@@ -145,10 +100,8 @@ export function EvidencePanel({
     }
 
     setCollapsedModules({
-      status: true,
       timeline: true,
-      evidence: true,
-      drilldown: true
+      evidence: true
     });
   }, [analysisCompletedTick]);
 
@@ -164,10 +117,6 @@ export function EvidencePanel({
     return getAgentIcon(interactions[0] ?? null, moduleIconMap.evidence);
   }, [interactions]);
 
-  const drilldownAgentIcon = useMemo(() => {
-    return getAgentIcon(investigationInteraction, moduleIconMap.drilldown);
-  }, [investigationInteraction]);
-
   const toggleModule = (moduleId: ModuleId): void => {
     setCollapsedModules((previous) => ({
       ...previous,
@@ -176,76 +125,31 @@ export function EvidencePanel({
   };
 
   return (
-    <section className={`panel evidence-panel unified-feed-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">Evidence Feed</h2>
+    <section className={`panel evidence-panel unified-feed-panel stream-${streamState}${compactMode ? ' compact-mode' : ''}`}>
+      <h2 className="panel-title feed-title">
+        <span>Evidence Feed</span>
+        <span className={`feed-stream-badge state-${streamState}`}>
+          <span className="feed-stream-dot" aria-hidden="true" />
+          {getStreamStateLabel(streamState)}
+        </span>
+      </h2>
 
       <div className="feed-stream-shell">
         {moduleOrder.map((moduleId) => {
           const isCollapsed = collapsedModules[moduleId];
           const moduleTitle = moduleTitleMap[moduleId];
-
-          let agentIcon = moduleIconMap[moduleId];
-          if (moduleId === 'evidence') {
-            agentIcon = evidenceAgentIcon;
-          }
-
-          if (moduleId === 'drilldown') {
-            agentIcon = drilldownAgentIcon;
-          }
+          const moduleAgentIcon = moduleId === 'evidence' ? evidenceAgentIcon : moduleIconMap[moduleId];
 
           return (
             <article key={moduleId} className={`feed-module-card${isCollapsed ? ' collapsed' : ''}`}>
               <button type="button" className="feed-module-header" onClick={() => toggleModule(moduleId)}>
-                <span className="feed-module-agent">{agentIcon}</span>
+                <span className="feed-module-agent">{moduleAgentIcon}</span>
                 <span className="feed-module-title">{moduleTitle}</span>
                 <span className="feed-module-toggle">{isCollapsed ? '展开' : '收起'}</span>
               </button>
 
               {!isCollapsed && (
                 <div className="feed-module-content">
-                  {moduleId === 'status' && (
-                    <div className="status-stream-content">
-                      <div className="status-grid-mini">
-                        <div className="status-mini-item">
-                          <span className="label">进度</span>
-                          <span className="value">{progress}%</span>
-                        </div>
-                        <div className="status-mini-item">
-                          <span className="label">审批</span>
-                          <span className="value">{getApprovalStatusLabel(approvalGate)}</span>
-                        </div>
-                        <div className="status-mini-item">
-                          <span className="label">动作</span>
-                          <span className="value">{getActionLabel(approvalGate)}</span>
-                        </div>
-                        <div className="status-mini-item">
-                          <span className="label">流状态</span>
-                          <span className="value">{streamState}</span>
-                        </div>
-                      </div>
-
-                      <div className="message-box highlight-box">
-                        <span className="label">分析结论</span>
-                        <p>{analysisText}</p>
-                      </div>
-
-                      <div className="message-box">
-                        <span className="label">执行摘要</span>
-                        <p>{summary}</p>
-                      </div>
-
-                      <div className="message-box">
-                        <span className="label">最新思考</span>
-                        <p>{latestThought}</p>
-                      </div>
-
-                      <div className="message-box">
-                        <span className="label">最新动作</span>
-                        <p>{latestAction}</p>
-                      </div>
-                    </div>
-                  )}
-
                   {moduleId === 'timeline' && (
                     <div className="timeline-stream-list">
                       {recentTimeline.length === 0 ? (
@@ -301,31 +205,6 @@ export function EvidencePanel({
                             )}
                           </article>
                         ))
-                      )}
-                    </div>
-                  )}
-
-                  {moduleId === 'drilldown' && (
-                    <div className="drilldown-stream-content">
-                      {investigationInteraction ? (
-                        <>
-                          <p>
-                            当前资产 <strong>{targetAsset}</strong> 已锁定数据源 <strong>{investigationInteraction.metadata.source}</strong>
-                          </p>
-                          <p>{investigationInteraction.status.message}</p>
-                          <div className="drilldown-grid">
-                            <span>风险</span>
-                            <strong>
-                              {investigationInteraction.risk.level} / {investigationInteraction.risk.score}
-                            </strong>
-                            <span>阶段</span>
-                            <strong>{investigationInteraction.status.phase}</strong>
-                            <span>Trace</span>
-                            <strong>{investigationInteraction.trace.traceId}</strong>
-                          </div>
-                        </>
-                      ) : (
-                        <p className="empty-state">请先在 TOPOLOGY 区域选择节点触发钻取信息。</p>
                       )}
                     </div>
                   )}

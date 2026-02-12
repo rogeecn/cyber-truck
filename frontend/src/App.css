@@ -56,16 +56,6 @@
   text-transform: uppercase;
 }
 
-.stream-indicator {
-  padding: 10px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(105, 227, 255, 0.35);
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  background: rgba(2, 30, 52, 0.78);
-}
-
 .stream-idle {
   color: #92a6be;
 }
@@ -123,7 +113,6 @@
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(220px, auto);
   gap: 14px;
   min-height: 0;
 }
@@ -131,7 +120,14 @@
 /* Evidence Feed Area */
 .feed-area {
   grid-column: 1 / 2;
-  grid-row: 1 / 2;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.feed-main-slot,
+.feed-control-slot {
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -140,17 +136,22 @@
 /* Topology Area */
 .topology-area {
   grid-column: 2 / 3;
-  grid-row: 1 / 2;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(116px, auto);
+  gap: 10px;
+}
+
+.topology-area.has-drilldown {
+  grid-template-rows: minmax(0, 1fr) minmax(170px, auto) minmax(116px, auto);
+}
+
+.topology-upper,
+.topology-drilldown-mid,
+.topology-status-fixed {
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-/* Scenario Control Area */
-.control-area {
-  grid-column: 1 / -1;
-  grid-row: 2 / 3;
-  flex: 0 0 auto;
 }
 
 .panel {
@@ -307,6 +308,34 @@
   overflow: hidden;
 }
 
+.topology-shell-bare {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.topology-shell-bare .panel-title {
+  margin-bottom: 8px;
+}
+
+.topology-shell-bare .topology-core {
+  box-shadow:
+    0 0 0 6px rgba(32, 120, 170, 0.16),
+    0 0 22px rgba(77, 222, 255, 0.24);
+}
+
+.topology-shell-bare .topology-stage {
+  min-height: 0;
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(0, 159, 220, 0.22), rgba(1, 8, 17, 0.92)),
+    linear-gradient(transparent 93%, rgba(91, 207, 255, 0.28) 93%),
+    linear-gradient(90deg, transparent 93%, rgba(91, 207, 255, 0.28) 93%);
+  background-size: auto, 18px 18px, 18px 18px;
+}
+
 .topology-stage.is-streaming {
   box-shadow: inset 0 0 22px rgba(67, 226, 255, 0.28);
 }
@@ -422,6 +451,26 @@
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.right-drilldown-panel {
+  margin-top: 0;
+  height: 100%;
+}
+
+.right-drilldown-panel.active {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.right-drilldown-panel p {
+  margin: 0 0 8px;
+  color: #b8deee;
+  font-size: 0.82rem;
+}
+
+.drilldown-main-line {
+  margin-top: 0;
 }
 
 .drilldown-panel.active {
@@ -738,6 +787,23 @@
   }
 }
 
+@keyframes feed-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+}
+
 @media (max-width: 1300px) {
   .top-stack,
   .middle-stack,
@@ -793,6 +859,40 @@
 
 .unified-feed-panel {
   min-height: 0;
+}
+
+.feed-title {
+  margin-bottom: 10px;
+}
+
+.feed-stream-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(105, 227, 255, 0.35);
+  background: rgba(2, 30, 52, 0.78);
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+}
+
+.feed-stream-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #92a6be;
+}
+
+.feed-stream-badge.state-connecting .feed-stream-dot {
+  background: #ffd166;
+  box-shadow: 0 0 10px rgba(255, 209, 102, 0.5);
+}
+
+.feed-stream-badge.state-active .feed-stream-dot {
+  background: #40ffb6;
+  box-shadow: 0 0 12px rgba(64, 255, 182, 0.7);
+  animation: feed-pulse 1.2s ease-in-out infinite;
 }
 
 .feed-stream-shell {
@@ -880,6 +980,51 @@
   border-radius: 8px;
   padding: 8px;
   background: rgba(0, 19, 35, 0.7);
+}
+
+.compact-status-grid {
+  grid-template-columns: repeat(4, minmax(70px, 1fr));
+  gap: 6px;
+}
+
+.compact-summary-box {
+  margin-top: 6px;
+}
+
+.topology-status-fixed .status-panel {
+  padding: 8px;
+}
+
+.topology-status-fixed .panel-title {
+  margin-bottom: 6px;
+  font-size: 0.74rem;
+}
+
+.topology-status-fixed .compact-status-grid {
+  gap: 5px;
+}
+
+.topology-status-fixed .status-mini-item {
+  padding: 6px;
+}
+
+.topology-status-fixed .value {
+  font-size: 0.78rem;
+}
+
+.topology-status-fixed .label {
+  font-size: 0.62rem;
+}
+
+.topology-status-fixed .message-box {
+  margin-top: 4px;
+  padding: 6px;
+}
+
+.topology-status-fixed .message-box p {
+  margin-top: 3px;
+  font-size: 0.72rem;
+  line-height: 1.2;
 }
 
 .command-mode-shell {

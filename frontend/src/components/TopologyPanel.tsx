@@ -15,6 +15,10 @@ interface TopologyPanelProps {
   animationIntensity: 'HIGH' | 'MEDIUM' | 'LOW';
   compactMode: boolean;
   onSelectSource: (source: string) => void;
+  showDrilldown?: boolean;
+  showFootnote?: boolean;
+  showTitle?: boolean;
+  bare?: boolean;
 }
 
 interface TopologyNodeView {
@@ -58,7 +62,11 @@ export function TopologyPanel({
   isStreaming,
   animationIntensity,
   compactMode,
-  onSelectSource
+  onSelectSource,
+  showDrilldown = true,
+  showFootnote = true,
+  showTitle = true,
+  bare = false
 }: TopologyPanelProps): JSX.Element {
   const nodes = buildNodes(interactions);
   const selectedInteraction = selectedSource !== null
@@ -67,8 +75,8 @@ export function TopologyPanel({
   const selectedNodeSource = selectedInteraction?.metadata.source ?? null;
 
   return (
-    <section className={`panel topology-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">TOPOLOGY</h2>
+    <section className={`${bare ? 'topology-shell-bare' : `panel topology-panel${compactMode ? ' compact-mode' : ''}`}`}>
+      {showTitle && <h2 className="panel-title">TOPOLOGY</h2>}
 
       <div className={`topology-stage${isStreaming ? ' is-streaming' : ''} intensity-${animationIntensity.toLowerCase()}`}>
         <svg className="beam-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -116,32 +124,36 @@ export function TopologyPanel({
         })}
       </div>
 
-      <div className="topology-footnote">
-        <span>进度: {progress}%</span>
-        {!compactMode && <span>{latestAction}</span>}
-      </div>
+      {showFootnote && (
+        <div className="topology-footnote">
+          <span>进度: {progress}%</span>
+          {!compactMode && <span>{latestAction}</span>}
+        </div>
+      )}
 
-      <div className={`drilldown-panel${selectedInteraction ? ' active' : ''}`}>
-        {selectedInteraction ? (
-          <>
-             <h3>{selectedInteraction.metadata.source} 钻取分析</h3>
+      {showDrilldown && (
+        <div className={`drilldown-panel${selectedInteraction ? ' active' : ''}`}>
+          {selectedInteraction ? (
+            <>
+              <h3>{selectedInteraction.metadata.source} 钻取分析</h3>
 
-            <p>{selectedInteraction.status.message}</p>
-            <div className="drilldown-grid">
-              <span>风险值</span>
-              <strong>
-                {selectedInteraction.risk.level} / {selectedInteraction.risk.score}
-              </strong>
-              <span>阶段</span>
-              <strong>{selectedInteraction.status.phase}</strong>
-              <span>追踪ID</span>
-              <strong>{selectedInteraction.trace.traceId}</strong>
-            </div>
-          </>
-        ) : (
-          <p>请点击拓扑节点查看详情。</p>
-        )}
-      </div>
+              <p>{selectedInteraction.status.message}</p>
+              <div className="drilldown-grid">
+                <span>风险值</span>
+                <strong>
+                  {selectedInteraction.risk.level} / {selectedInteraction.risk.score}
+                </strong>
+                <span>阶段</span>
+                <strong>{selectedInteraction.status.phase}</strong>
+                <span>追踪ID</span>
+                <strong>{selectedInteraction.trace.traceId}</strong>
+              </div>
+            </>
+          ) : (
+            <p>请点击拓扑节点查看详情。</p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

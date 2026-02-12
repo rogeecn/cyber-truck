@@ -366,6 +366,7 @@ M4 前置模板（已就绪，待执行填报）：
 - [x] 外部测绘接入网络策略：统一中继网关 vs 直连。（见 `docs/decisions/external-mapping-network-strategy.md`）
 - [x] 首个演示剧本：Log4j 变种或其他高危在野漏洞。
 - [x] 实时流协议首选：SSE（默认）还是 WebSocket（需要双向控制时）。
+- [ ] UI 待办：将“钻取分析”改为 overlay 浮层（覆盖 TOPO 右下角）以进一步压缩右侧空间（范围：`frontend/src/App.tsx`、`frontend/src/components/TopologyPanel.tsx`、`frontend/src/App.css`）。
 
 ---
 

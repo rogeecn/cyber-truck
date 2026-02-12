@@ -6,6 +6,7 @@ import {
   type CognitiveLoadPolicy
 } from './components/ExperienceControls';
 import { TopologyPanel } from './components/TopologyPanel';
+import { StatusPanel } from './components/StatusPanel';
 import { EvidencePanel } from './components/EvidencePanel';
 import {
   cueCooldownMs,
@@ -151,18 +152,6 @@ function getEventTimestamp(event: ScenarioStreamEvent): number {
 
 type StreamState = 'idle' | 'connecting' | 'active';
 
-function getStreamStateLabel(streamState: StreamState): string {
-  if (streamState === 'active') {
-    return '运行中';
-  }
-
-  if (streamState === 'connecting') {
-    return '连接中';
-  }
-
-  return '待机';
-}
-
 export default function App(): JSX.Element {
   const [config, setConfig] = useState<MockScenarioConfig>({
     scenarioId: 'ACUTE_0DAY_BLOCK',
@@ -174,11 +163,8 @@ export default function App(): JSX.Element {
   const [timelineEvents, setTimelineEvents] = useState<ScenarioStreamEvent[]>([]);
   const [approvalGate, setApprovalGate] = useState<ApprovalGate | null>(null);
   const [summary, setSummary] = useState<string>('尚未执行场景。');
-  const [analysisText, setAnalysisText] = useState<string>('等待启动实时流后生成分析结果。');
-  const [latestThought, setLatestThought] = useState<string>('等待场景触发...');
   const [latestAction, setLatestAction] = useState<string>('尚无执行动作。');
   const [progress, setProgress] = useState<number>(0);
-  const [investigationSource, setInvestigationSource] = useState<string | null>(null);
   const [analysisCompletedTick, setAnalysisCompletedTick] = useState<number>(0);
 
   const [streamState, setStreamState] = useState<StreamState>('idle');
@@ -439,10 +425,8 @@ export default function App(): JSX.Element {
     setInteractions(result.interactions);
     setApprovalGate(result.approvalGate);
     setSummary(result.summary);
-    setAnalysisText(result.analysis?.text ?? result.summary);
     const primarySource = result.interactions[0]?.metadata.source ?? null;
     setSelectedSource(primarySource);
-    setInvestigationSource(primarySource);
   };
 
   const runOnce = async (isFallbackFromStream: boolean = false): Promise<void> => {
@@ -466,12 +450,7 @@ export default function App(): JSX.Element {
       });
       setProgress(100);
 
-      const thoughtEvent = fallbackEvents.find((item) => item.type === 'thought');
       const actionEvent = fallbackEvents.find((item) => item.type === 'action');
-
-      if (thoughtEvent) {
-        setLatestThought(thoughtEvent.data.message);
-      }
 
       if (actionEvent) {
         setLatestAction(actionEvent.data.message);
@@ -506,12 +485,9 @@ export default function App(): JSX.Element {
     setInteractions([]);
     setApprovalGate(null);
     setSummary('正在启动企业场景实时流...');
-    setAnalysisText('模型正在预热，等待第一批信号进入。');
     setProgress(0);
-    setLatestThought('正在连接实时事件通道...');
     setLatestAction('等待第一个执行动作...');
     setSelectedSource(null);
-    setInvestigationSource(null);
     setAnalysisCompletedTick(0);
 
     expectedCloseRef.current = false;
@@ -533,7 +509,6 @@ export default function App(): JSX.Element {
         appendTimelineEvent(event);
 
         if (event.type === 'thought') {
-          setLatestThought(event.data.message);
           emitAudio('thought');
           return;
         }
@@ -573,7 +548,6 @@ export default function App(): JSX.Element {
         if (event.type === 'complete') {
           setApprovalGate(event.data.approvalGate);
           setSummary(event.data.summary);
-          setAnalysisText(event.data.analysis?.text ?? event.data.summary);
           setProgress(100);
           setAnalysisCompletedTick(Date.now());
           expectedCloseRef.current = true;
@@ -615,16 +589,6 @@ export default function App(): JSX.Element {
     return sortedInteractions.find((item) => item.metadata.source === selectedSource) ?? null;
   }, [selectedSource, sortedInteractions]);
 
-  const investigationInteraction = useMemo(() => {
-    if (investigationSource === null) {
-      return null;
-    }
-
-    return sortedInteractions.find((item) => item.metadata.source === investigationSource) ?? null;
-  }, [investigationSource, sortedInteractions]);
-
-  const streamStateLabel = getStreamStateLabel(streamState);
-
   return (
     <div
       className={`app-shell${nightShift ? ' night-mode' : ''}${reduceMotion || cognitivePolicy.animationIntensity === 'LOW' ? ' reduced-motion' : ''}${cognitivePolicy.compactMode ? ' compact-ui' : ''}`}
@@ -636,10 +600,6 @@ export default function App(): JSX.Element {
         </div>
 
         <div className="header-controls">
-          <div className={`stream-indicator stream-${streamState}`}>
-            流状态：{streamStateLabel}
-          </div>
-
           <button
             type="button"
             className="fullscreen-btn"
@@ -690,49 +650,78 @@ export default function App(): JSX.Element {
 
       <main className="main-layout">
         <section className="feed-area">
-          <EvidencePanel
-            summary={summary}
-            analysisText={analysisText}
-            latestThought={latestThought}
-            latestAction={latestAction}
-            progress={progress}
-            approvalGate={approvalGate}
-            streamState={streamState}
-            timelineEvents={timelineEvents}
-            interactions={sortedInteractions}
-            investigationInteraction={investigationInteraction}
-            targetAsset={config.targetAsset}
-            compactMode={cognitivePolicy.compactMode}
-            analysisCompletedTick={analysisCompletedTick}
-          />
+          <div className="feed-main-slot">
+            <EvidencePanel
+              streamState={streamState}
+              timelineEvents={timelineEvents}
+              interactions={sortedInteractions}
+              compactMode={cognitivePolicy.compactMode}
+              analysisCompletedTick={analysisCompletedTick}
+            />
+          </div>
+
+          <div className="feed-control-slot">
+            <ScenarioControls
+              config={config}
+              isLoading={isLoading}
+              isStreaming={isStreaming}
+              onChange={setConfig}
+              onStartStream={handleStartStream}
+              onStopStream={handleStopStream}
+            />
+          </div>
         </section>
 
-        <section className="topology-area">
-          <TopologyPanel
-            targetAsset={config.targetAsset}
-            interactions={sortedInteractions}
-            selectedSource={selectedInteraction?.metadata.source ?? null}
-            latestAction={latestAction}
-            progress={progress}
-            isStreaming={isStreaming}
-            animationIntensity={cognitivePolicy.animationIntensity}
-            compactMode={cognitivePolicy.compactMode}
-            onSelectSource={(source) => {
-              setSelectedSource(source);
-              setInvestigationSource(source);
-            }}
-          />
-        </section>
+        <section className={`topology-area${selectedInteraction ? ' has-drilldown' : ''}`}>
+          <div className="topology-upper">
+            <TopologyPanel
+              targetAsset={config.targetAsset}
+              interactions={sortedInteractions}
+              selectedSource={selectedInteraction?.metadata.source ?? null}
+              latestAction={latestAction}
+              progress={progress}
+              isStreaming={isStreaming}
+              animationIntensity={cognitivePolicy.animationIntensity}
+              compactMode={cognitivePolicy.compactMode}
+              bare={true}
+              showTitle={false}
+              showFootnote={false}
+              showDrilldown={false}
+              onSelectSource={(source) => {
+                setSelectedSource(source);
+              }}
+            />
+          </div>
 
-        <section className="control-area">
-          <ScenarioControls
-            config={config}
-            isLoading={isLoading}
-            isStreaming={isStreaming}
-            onChange={setConfig}
-            onStartStream={handleStartStream}
-            onStopStream={handleStopStream}
-          />
+          {selectedInteraction && (
+            <div className="topology-drilldown-mid">
+              <section className="panel drilldown-panel right-drilldown-panel active">
+                <h2 className="panel-title">钻取分析</h2>
+                <p className="drilldown-main-line">
+                  数据源 <strong>{selectedInteraction.metadata.source}</strong> 已关联目标资产 <strong>{config.targetAsset}</strong>
+                </p>
+                <p>{selectedInteraction.status.message}</p>
+                <div className="drilldown-grid">
+                  <span>风险值</span>
+                  <strong>{selectedInteraction.risk.level} / {selectedInteraction.risk.score}</strong>
+                  <span>阶段</span>
+                  <strong>{selectedInteraction.status.phase}</strong>
+                  <span>追踪ID</span>
+                  <strong>{selectedInteraction.trace.traceId}</strong>
+                </div>
+              </section>
+            </div>
+          )}
+
+          <div className="topology-status-fixed">
+            <StatusPanel
+              summary={summary}
+              progress={progress}
+              approvalGate={approvalGate}
+              interactionsCount={sortedInteractions.length}
+              streamState={streamState}
+            />
+          </div>
         </section>
       </main>
     </div>

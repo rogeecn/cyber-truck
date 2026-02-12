@@ -1,0 +1,436 @@
+import { MockBuilder } from './builder/mock-builder';
+import { ApprovalDecision, ScenarioId, ScenarioMode } from './types/unified-contract';
+
+declare function require(moduleName: string): unknown;
+type TimerHandle = unknown;
+declare function setTimeout(handler: () => void, timeout: number): TimerHandle;
+declare function clearTimeout(handle: TimerHandle): void;
+
+interface IncomingMessage {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | undefined>;
+  on(event: 'data', listener: (chunk: { toString(encoding?: string): string }) => void): this;
+  on(event: 'end', listener: () => void): this;
+  on(event: 'error', listener: (error: Error) => void): this;
+  on(event: 'close', listener: () => void): this;
+}
+
+interface ServerResponse {
+  statusCode: number;
+  setHeader(name: string, value: string): void;
+  write(data: string): void;
+  end(data?: string): void;
+}
+
+interface Server {
+  listen(port: number, host?: string): void;
+  close(callback?: (error?: Error) => void): void;
+}
+
+type CreateServer = (
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+) => Server;
+
+const httpModule = require('node:http') as { createServer: CreateServer };
+const { createServer } = httpModule;
+
+interface ScenarioPayloadRequest {
+  scenarioId: ScenarioId;
+  mode: ScenarioMode;
+  targetAsset?: string;
+  decision?: ApprovalDecision;
+}
+
+interface CveIntakeRequest {
+  cveId: string;
+  pocSummary: string;
+  targetAsset?: string;
+  decision?: ApprovalDecision;
+}
+
+interface ErrorResponse {
+  code: string;
+  message: string;
+}
+
+class HttpError extends Error {
+  readonly statusCode: number;
+  readonly code: string;
+
+  constructor(statusCode: number, code: string, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+function sendJson(res: ServerResponse, statusCode: number, payload: unknown): void {
+  res.statusCode = statusCode;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+function isScenarioId(value: unknown): value is ScenarioId {
+  return value === 'ACUTE_0DAY_BLOCK'
+    || value === 'ACUTE_0DAY_PENDING_APPROVAL'
+    || value === 'ACUTE_0DAY_CVE_INTAKE'
+    || value === 'SYSTEM_VULN_CHECK';
+}
+
+function isScenarioMode(value: unknown): value is ScenarioMode {
+  return value === ScenarioMode.POSITIVE || value === ScenarioMode.NEGATIVE;
+}
+
+function isApprovalDecision(value: unknown): value is ApprovalDecision {
+  return value === 'APPROVE' || value === 'REJECT';
+}
+
+function validateRequest(body: unknown): ScenarioPayloadRequest {
+  if (typeof body !== 'object' || body === null) {
+    throw new HttpError(400, 'INVALID_REQUEST', 'Request body must be a JSON object');
+  }
+
+  const payload = body as Record<string, unknown>;
+
+  if (!isScenarioId(payload.scenarioId)) {
+    throw new HttpError(400, 'INVALID_SCENARIO_ID', 'scenarioId is invalid');
+  }
+
+  if (!isScenarioMode(payload.mode)) {
+    throw new HttpError(400, 'INVALID_MODE', 'mode must be POSITIVE or NEGATIVE');
+  }
+
+  if (payload.targetAsset !== undefined && typeof payload.targetAsset !== 'string') {
+    throw new HttpError(400, 'INVALID_TARGET_ASSET', 'targetAsset must be a string');
+  }
+
+  if (payload.decision !== undefined && !isApprovalDecision(payload.decision)) {
+    throw new HttpError(400, 'INVALID_DECISION', 'decision must be APPROVE or REJECT');
+  }
+
+  return {
+    scenarioId: payload.scenarioId,
+    mode: payload.mode,
+    targetAsset: payload.targetAsset,
+    decision: payload.decision
+  };
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let data = '';
+
+    req.on('data', (chunk: { toString(encoding?: string): string }) => {
+      data += chunk.toString('utf-8');
+      if (data.length > 1024 * 1024) {
+        reject(new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body exceeds 1MB limit'));
+      }
+    });
+
+    req.on('end', () => resolve(data));
+    req.on('error', (error: Error) => reject(error));
+  });
+}
+
+function parseJson(raw: string): unknown {
+  if (raw.trim().length === 0) {
+    throw new HttpError(400, 'EMPTY_BODY', 'Request body is empty');
+  }
+
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw new HttpError(400, 'INVALID_JSON', 'Request body is not valid JSON');
+  }
+}
+
+async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const raw = await readBody(req);
+  const json = parseJson(raw);
+  const request = validateRequest(json);
+  const result = MockBuilder.build(
+    request.scenarioId,
+    request.mode,
+    request.targetAsset,
+    request.decision
+  );
+  sendJson(res, 200, result);
+}
+
+function isCveId(value: unknown): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+
+  return /^CVE-\d{4}-\d{4,}$/i.test(value.trim());
+}
+
+function validateCveIntake(body: unknown): CveIntakeRequest {
+  if (typeof body !== 'object' || body === null) {
+    throw new HttpError(400, 'INVALID_REQUEST', 'Request body must be a JSON object');
+  }
+
+  const payload = body as Record<string, unknown>;
+
+  if (!isCveId(payload.cveId)) {
+    throw new HttpError(400, 'INVALID_CVE_ID', 'cveId must be in CVE-YYYY-NNNN format');
+  }
+
+  if (typeof payload.pocSummary !== 'string' || payload.pocSummary.trim().length < 8) {
+    throw new HttpError(400, 'INVALID_POC_SUMMARY', 'pocSummary must be a non-empty summary string');
+  }
+
+  if (payload.targetAsset !== undefined && typeof payload.targetAsset !== 'string') {
+    throw new HttpError(400, 'INVALID_TARGET_ASSET', 'targetAsset must be a string');
+  }
+
+  if (payload.decision !== undefined && !isApprovalDecision(payload.decision)) {
+    throw new HttpError(400, 'INVALID_DECISION', 'decision must be APPROVE or REJECT');
+  }
+
+  return {
+    cveId: payload.cveId.trim().toUpperCase(),
+    pocSummary: payload.pocSummary.trim(),
+    targetAsset: payload.targetAsset,
+    decision: payload.decision
+  };
+}
+
+async function handleCveIntake(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const raw = await readBody(req);
+  const json = parseJson(raw);
+  const request = validateCveIntake(json);
+
+  const scenarioResult = MockBuilder.build(
+    'ACUTE_0DAY_CVE_INTAKE',
+    ScenarioMode.POSITIVE,
+    request.targetAsset,
+    request.decision
+  );
+
+  const severity = scenarioResult.interactions.reduce((max, interaction) => {
+    return interaction.risk.score > max ? interaction.risk.score : max;
+  }, 0);
+
+  const requiresApproval = severity >= 85;
+
+  sendJson(res, 200, {
+    scenarioResult,
+    intake: {
+      cveId: request.cveId,
+      pocSummary: request.pocSummary,
+      requiresApproval,
+      decisionRequiredBecause: requiresApproval
+        ? 'Risk score >= 85 requires explicit approval before blocking'
+        : 'Risk score below threshold'
+    }
+  });
+}
+
+type StreamEventType = 'thought' | 'action' | 'progress' | 'evidence' | 'complete';
+
+interface StreamEvent {
+  id: string;
+  type: StreamEventType;
+  timestamp: string;
+  traceId: string;
+  data: Record<string, unknown>;
+}
+
+function parseQueryRequest(url: URL): ScenarioPayloadRequest {
+  const scenarioId = url.searchParams.get('scenarioId');
+  const mode = url.searchParams.get('mode');
+  const targetAsset = url.searchParams.get('targetAsset');
+  const decision = url.searchParams.get('decision');
+
+  return validateRequest({
+    scenarioId,
+    mode,
+    targetAsset: targetAsset ?? undefined,
+    decision: decision ?? undefined
+  });
+}
+
+function createStreamEvent(
+  traceId: string,
+  index: number,
+  type: StreamEventType,
+  data: Record<string, unknown>
+): StreamEvent {
+  return {
+    id: `${traceId}-${index}`,
+    type,
+    timestamp: new Date().toISOString(),
+    traceId,
+    data
+  };
+}
+
+function buildStreamEvents(
+  request: ScenarioPayloadRequest,
+  result: ReturnType<typeof MockBuilder.build>
+): StreamEvent[] {
+  const traceId = result.interactions[0]?.trace.traceId ?? `trace-${Date.now().toString(16)}`;
+  const events: StreamEvent[] = [
+    createStreamEvent(traceId, 0, 'thought', {
+      agent: 'flow-coordinator',
+      message: `Analyzing scenario ${request.scenarioId} for ${request.targetAsset ?? result.targetAsset}`,
+      scenarioId: request.scenarioId,
+      mode: request.mode
+    })
+  ];
+
+  result.interactions.forEach((interaction, index) => {
+    const offset = index * 3;
+    const progress = Math.round(((index + 1) / result.interactions.length) * 100);
+
+    events.push(createStreamEvent(traceId, offset + 1, 'action', {
+      source: interaction.metadata.source,
+      message: `Pulling ${interaction.metadata.source} evidence and correlating indicators`,
+      taskId: interaction.metadata.queryContext.taskId,
+      phase: interaction.status.phase
+    }));
+
+    events.push(createStreamEvent(traceId, offset + 2, 'evidence', {
+      source: interaction.metadata.source,
+      state: interaction.status.state,
+      riskLevel: interaction.risk.level,
+      riskScore: interaction.risk.score,
+      visualHint: interaction.visual_hint,
+      interaction
+    }));
+
+    events.push(createStreamEvent(traceId, offset + 3, 'progress', {
+      value: progress,
+      phase: interaction.status.phase,
+      message: `${interaction.metadata.source} correlation completed`
+    }));
+  });
+
+  events.push(createStreamEvent(traceId, events.length, 'complete', {
+    summary: result.summary,
+    approvalGate: result.approvalGate,
+    scenarioId: result.scenarioId,
+    mode: result.mode,
+    targetAsset: result.targetAsset,
+    interactionsCount: result.interactions.length
+  }));
+
+  return events;
+}
+
+function writeStreamEvent(res: ServerResponse, event: StreamEvent): void {
+  res.write(`id: ${event.id}\n`);
+  res.write(`event: ${event.type}\n`);
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerResponse): void {
+  const request = parseQueryRequest(url);
+  const result = MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision);
+  const events = buildStreamEvents(request, result);
+
+  res.statusCode = 200;
+  res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+  res.setHeader('cache-control', 'no-cache, no-transform');
+  res.setHeader('connection', 'keep-alive');
+  res.setHeader('x-accel-buffering', 'no');
+
+  let eventIndex = 0;
+  let closed = false;
+  let timer: TimerHandle | undefined;
+
+  req.on('close', () => {
+    closed = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
+
+  const sendNext = (): void => {
+    if (closed) {
+      return;
+    }
+
+    if (eventIndex >= events.length) {
+      res.end();
+      return;
+    }
+
+    writeStreamEvent(res, events[eventIndex]);
+    eventIndex += 1;
+    timer = setTimeout(sendNext, 250);
+  };
+
+  sendNext();
+}
+
+function handleNotFound(res: ServerResponse): void {
+  const payload: ErrorResponse = {
+    code: 'NOT_FOUND',
+    message: 'Route not found'
+  };
+  sendJson(res, 404, payload);
+}
+
+function handleError(res: ServerResponse, error: unknown): void {
+  if (error instanceof HttpError) {
+    const payload: ErrorResponse = {
+      code: error.code,
+      message: error.message
+    };
+    sendJson(res, error.statusCode, payload);
+    return;
+  }
+
+  const payload: ErrorResponse = {
+    code: 'INTERNAL_ERROR',
+    message: 'Unexpected server error'
+  };
+  sendJson(res, 500, payload);
+}
+
+export interface MockServerOptions {
+  host?: string;
+  port?: number;
+}
+
+export function startMockServer(options: MockServerOptions = {}): Server {
+  const host = options.host ?? '0.0.0.0';
+  const port = options.port ?? 3000;
+
+  const server = createServer(async (req, res) => {
+    try {
+      const method = req.method ?? 'GET';
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+      if (method === 'GET' && url.pathname === '/healthz') {
+        sendJson(res, 200, { status: 'ok' });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/mock/scenario/payload') {
+        await handleScenarioPayload(req, res);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/mock/cve/intake') {
+        await handleCveIntake(req, res);
+        return;
+      }
+
+      if (method === 'GET' && url.pathname === '/api/mock/scenario/stream') {
+        handleScenarioStream(url, req, res);
+        return;
+      }
+
+      handleNotFound(res);
+    } catch (error) {
+      handleError(res, error);
+    }
+  });
+
+  server.listen(port, host);
+  return server;
+}

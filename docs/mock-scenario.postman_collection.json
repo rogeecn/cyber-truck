@@ -1,0 +1,449 @@
+{
+  "info": {
+    "name": "QAX-AICC Mock Scenario API",
+    "_postman_id": "a75f1d15-5f8e-4f53-a06f-6fd5d7f5d1e1",
+    "description": "Mock scenario API verification collection for positive/negative datasets and HITL approval branches.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "targetAsset",
+      "value": "10.0.0.8"
+    }
+  ],
+  "item": [
+    {
+      "name": "ACUTE_0DAY_BLOCK POSITIVE",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"ACUTE_0DAY_BLOCK\",\n  \"mode\": \"POSITIVE\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('APPROVED');",
+              "pm.expect(res.approvalGate.action).to.eql('BLOCK');",
+              "pm.expect(res.interactions.length).to.eql(3);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ACUTE_0DAY_BLOCK NEGATIVE",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"ACUTE_0DAY_BLOCK\",\n  \"mode\": \"NEGATIVE\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('NOT_REQUIRED');",
+              "pm.expect(res.approvalGate.action).to.eql('NONE');",
+              "pm.expect(res.interactions.every(i => i.status.state === 'BENIGN')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PENDING_APPROVAL POSITIVE (No Decision)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"ACUTE_0DAY_PENDING_APPROVAL\",\n  \"mode\": \"POSITIVE\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('PENDING');",
+              "pm.expect(res.approvalGate.action).to.eql('OBSERVE');",
+              "pm.expect(res.interactions.every(i => i.status.state === 'PENDING_APPROVAL')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PENDING_APPROVAL POSITIVE (APPROVE)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"ACUTE_0DAY_PENDING_APPROVAL\",\n  \"mode\": \"POSITIVE\",\n  \"targetAsset\": \"{{targetAsset}}\",\n  \"decision\": \"APPROVE\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('APPROVED');",
+              "pm.expect(res.approvalGate.action).to.eql('BLOCK');",
+              "pm.expect(res.interactions.every(i => i.status.state === 'MITIGATED')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "PENDING_APPROVAL POSITIVE (REJECT)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"ACUTE_0DAY_PENDING_APPROVAL\",\n  \"mode\": \"POSITIVE\",\n  \"targetAsset\": \"{{targetAsset}}\",\n  \"decision\": \"REJECT\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('REJECTED');",
+              "pm.expect(res.approvalGate.action).to.eql('NONE');",
+              "pm.expect(res.interactions.every(i => i.status.state === 'REJECTED')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SYSTEM_VULN_CHECK POSITIVE",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"SYSTEM_VULN_CHECK\",\n  \"mode\": \"POSITIVE\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.interactions.length).to.eql(2);",
+              "pm.expect(res.approvalGate.status).to.eql('APPROVED');"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "SYSTEM_VULN_CHECK NEGATIVE",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scenarioId\": \"SYSTEM_VULN_CHECK\",\n  \"mode\": \"NEGATIVE\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/scenario/payload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "scenario",
+            "payload"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.approvalGate.status).to.eql('NOT_REQUIRED');",
+              "pm.expect(res.interactions.every(i => i.status.state === 'BENIGN')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CVE_INTAKE POSITIVE (No Decision)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cveId\": \"CVE-2021-44228\",\n  \"pocSummary\": \"Non-destructive JNDI probe observed in telemetry\",\n  \"targetAsset\": \"{{targetAsset}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/cve/intake",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "cve",
+            "intake"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.scenarioResult.scenarioId).to.eql('ACUTE_0DAY_CVE_INTAKE');",
+              "pm.expect(res.scenarioResult.approvalGate.status).to.eql('PENDING');",
+              "pm.expect(res.scenarioResult.approvalGate.action).to.eql('OBSERVE');",
+              "pm.expect(res.intake.requiresApproval).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CVE_INTAKE POSITIVE (APPROVE)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cveId\": \"CVE-2021-44228\",\n  \"pocSummary\": \"Non-destructive JNDI probe observed in telemetry\",\n  \"targetAsset\": \"{{targetAsset}}\",\n  \"decision\": \"APPROVE\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/cve/intake",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "cve",
+            "intake"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.scenarioResult.approvalGate.status).to.eql('APPROVED');",
+              "pm.expect(res.scenarioResult.approvalGate.action).to.eql('BLOCK');",
+              "pm.expect(res.scenarioResult.interactions.every(i => i.status.state === 'MITIGATED')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CVE_INTAKE POSITIVE (REJECT)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cveId\": \"CVE-2021-44228\",\n  \"pocSummary\": \"Non-destructive JNDI probe observed in telemetry\",\n  \"targetAsset\": \"{{targetAsset}}\",\n  \"decision\": \"REJECT\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/mock/cve/intake",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "mock",
+            "cve",
+            "intake"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.response.to.have.status(200);",
+              "const res = pm.response.json();",
+              "pm.expect(res.scenarioResult.approvalGate.status).to.eql('REJECTED');",
+              "pm.expect(res.scenarioResult.approvalGate.action).to.eql('NONE');",
+              "pm.expect(res.scenarioResult.interactions.every(i => i.status.state === 'REJECTED')).to.eql(true);"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ]
+    }
+  ]
+}

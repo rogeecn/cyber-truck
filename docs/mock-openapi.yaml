@@ -1,0 +1,464 @@
+openapi: 3.0.3
+info:
+  title: QAX-AICC Mock Scenario API
+  version: 1.0.0
+  description: Mock scenario API for positive/negative datasets and HITL approval branches.
+servers:
+  - url: http://localhost:3000
+paths:
+  /healthz:
+    get:
+      summary: Mock server health check
+      operationId: getHealthStatus
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - ok
+  /api/mock/scenario/payload:
+    post:
+      summary: Generate scenario payload
+      operationId: generateScenarioPayload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScenarioRequest'
+      responses:
+        '200':
+          description: Scenario payload generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScenarioResult'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Request body exceeds size limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/mock/cve/intake:
+    post:
+      summary: Intake CVE/PoC and return HITL-first scenario result
+      operationId: intakeCveScenario
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CveIntakeRequest'
+      responses:
+        '200':
+          description: CVE intake accepted with mapped scenario result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CveIntakeResponse'
+        '400':
+          description: Invalid CVE intake request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Request body exceeds size limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/mock/scenario/stream:
+    get:
+      summary: Stream scenario execution events via SSE
+      operationId: streamScenarioExecution
+      parameters:
+        - in: query
+          name: scenarioId
+          required: true
+          schema:
+            $ref: '#/components/schemas/ScenarioId'
+        - in: query
+          name: mode
+          required: true
+          schema:
+            $ref: '#/components/schemas/ScenarioMode'
+        - in: query
+          name: targetAsset
+          required: false
+          schema:
+            type: string
+        - in: query
+          name: decision
+          required: false
+          schema:
+            $ref: '#/components/schemas/ApprovalDecision'
+      responses:
+        '200':
+          description: SSE stream of thought/action/progress/evidence/complete events
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          description: Invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    ScenarioId:
+      type: string
+      enum:
+        - ACUTE_0DAY_BLOCK
+        - ACUTE_0DAY_PENDING_APPROVAL
+        - ACUTE_0DAY_CVE_INTAKE
+        - SYSTEM_VULN_CHECK
+    ScenarioMode:
+      type: string
+      enum:
+        - POSITIVE
+        - NEGATIVE
+    ApprovalDecision:
+      type: string
+      enum:
+        - APPROVE
+        - REJECT
+    ApprovalStatus:
+      type: string
+      enum:
+        - NOT_REQUIRED
+        - PENDING
+        - APPROVED
+        - REJECTED
+    ApprovalAction:
+      type: string
+      enum:
+        - BLOCK
+        - OBSERVE
+        - NONE
+    InteractionPhase:
+      type: string
+      enum:
+        - COLLECT
+        - CORRELATE
+        - ASSESS
+        - RECOMMEND
+        - COMPLETE
+    InteractionState:
+      type: string
+      enum:
+        - SCANNING
+        - FOUND
+        - BENIGN
+        - MITIGATED
+        - PENDING_APPROVAL
+        - REJECTED
+        - FAILED
+    ScenarioRequest:
+      type: object
+      required:
+        - scenarioId
+        - mode
+      properties:
+        scenarioId:
+          $ref: '#/components/schemas/ScenarioId'
+        mode:
+          $ref: '#/components/schemas/ScenarioMode'
+        targetAsset:
+          type: string
+          example: 10.0.0.8
+        decision:
+          $ref: '#/components/schemas/ApprovalDecision'
+    CveIntakeRequest:
+      type: object
+      required:
+        - cveId
+        - pocSummary
+      properties:
+        cveId:
+          type: string
+          pattern: '^CVE-\\d{4}-\\d{4,}$'
+          example: CVE-2021-44228
+        pocSummary:
+          type: string
+          minLength: 8
+          example: Non-destructive JNDI probe observed in telemetry
+        targetAsset:
+          type: string
+          example: 10.0.0.8
+        decision:
+          $ref: '#/components/schemas/ApprovalDecision'
+    CveIntakeMeta:
+      type: object
+      required:
+        - cveId
+        - pocSummary
+        - requiresApproval
+        - decisionRequiredBecause
+      properties:
+        cveId:
+          type: string
+        pocSummary:
+          type: string
+        requiresApproval:
+          type: boolean
+        decisionRequiredBecause:
+          type: string
+    CveIntakeResponse:
+      type: object
+      required:
+        - scenarioResult
+        - intake
+      properties:
+        scenarioResult:
+          $ref: '#/components/schemas/ScenarioResult'
+        intake:
+          $ref: '#/components/schemas/CveIntakeMeta'
+    ApprovalGate:
+      type: object
+      required:
+        - required
+        - status
+        - reason
+        - action
+      properties:
+        required:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/ApprovalStatus'
+        reason:
+          type: string
+        action:
+          $ref: '#/components/schemas/ApprovalAction'
+        approver:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+    UnifiedMetadata:
+      type: object
+      required:
+        - source
+        - timestamp
+        - queryContext
+      properties:
+        source:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        queryContext:
+          type: object
+          required:
+            - taskId
+            - requesterAgentId
+            - params
+          properties:
+            taskId:
+              type: string
+            requesterAgentId:
+              type: string
+            params:
+              type: object
+              additionalProperties: true
+    UnifiedEvidence:
+      type: object
+      required:
+        - type
+        - subject
+        - content
+      properties:
+        type:
+          type: string
+          enum:
+            - TRAFFIC
+            - HOST_BEHAVIOR
+            - CONFIGURATION
+            - POLICY_HIT
+            - VULNERABILITY
+        subject:
+          type: object
+          required:
+            - id
+            - type
+            - details
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+        content:
+          type: object
+          required:
+            - normalizedData
+          properties:
+            originalLog:
+              type: string
+            normalizedData:
+              type: object
+              additionalProperties: true
+    UnifiedRisk:
+      type: object
+      required:
+        - level
+        - score
+        - confidence
+        - factors
+      properties:
+        level:
+          type: string
+          enum:
+            - CRITICAL
+            - HIGH
+            - MEDIUM
+            - LOW
+            - INFO
+            - CLEAN
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        confidence:
+          type: integer
+          minimum: 0
+          maximum: 100
+        factors:
+          type: array
+          items:
+            type: string
+    UnifiedTrace:
+      type: object
+      required:
+        - traceId
+        - spanId
+        - callChain
+      properties:
+        traceId:
+          type: string
+        spanId:
+          type: string
+        parentSpanId:
+          type: string
+        callChain:
+          type: array
+          items:
+            type: string
+    UnifiedVisualHint:
+      type: object
+      required:
+        - renderType
+        - description
+      properties:
+        renderType:
+          type: string
+          enum:
+            - ALERT
+            - GRAPH_NODE
+            - TIMELINE_EVENT
+            - LOG_STREAM
+        color:
+          type: string
+        icon:
+          type: string
+        animation:
+          type: string
+          enum:
+            - PULSE
+            - FLASH
+            - NONE
+        description:
+          type: string
+    UnifiedStatus:
+      type: object
+      required:
+        - phase
+        - state
+        - message
+        - updatedAt
+      properties:
+        phase:
+          $ref: '#/components/schemas/InteractionPhase'
+        state:
+          $ref: '#/components/schemas/InteractionState'
+        message:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    UnifiedInteractionResponse:
+      type: object
+      required:
+        - metadata
+        - evidence
+        - risk
+        - trace
+        - visual_hint
+        - status
+      properties:
+        metadata:
+          $ref: '#/components/schemas/UnifiedMetadata'
+        evidence:
+          $ref: '#/components/schemas/UnifiedEvidence'
+        risk:
+          $ref: '#/components/schemas/UnifiedRisk'
+        trace:
+          $ref: '#/components/schemas/UnifiedTrace'
+        visual_hint:
+          $ref: '#/components/schemas/UnifiedVisualHint'
+        status:
+          $ref: '#/components/schemas/UnifiedStatus'
+    ScenarioResult:
+      type: object
+      required:
+        - scenarioId
+        - mode
+        - targetAsset
+        - interactions
+        - approvalGate
+        - summary
+      properties:
+        scenarioId:
+          $ref: '#/components/schemas/ScenarioId'
+        mode:
+          $ref: '#/components/schemas/ScenarioMode'
+        targetAsset:
+          type: string
+        interactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnifiedInteractionResponse'
+        approvalGate:
+          $ref: '#/components/schemas/ApprovalGate'
+        summary:
+          type: string
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: INVALID_REQUEST
+        message:
+          type: string
+          example: scenarioId is required

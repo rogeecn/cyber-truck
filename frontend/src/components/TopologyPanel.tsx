@@ -26,36 +26,19 @@ interface TopologyNodeView {
 }
 
 function getRiskColor(level: RiskLevel): string {
-  if (level === 'CRITICAL') {
-    return '#ff3b5f';
-  }
-
-  if (level === 'HIGH') {
-    return '#ff6b4a';
-  }
-
-  if (level === 'MEDIUM') {
-    return '#ffa94d';
-  }
-
-  if (level === 'LOW') {
-    return '#80d4ff';
-  }
-
-  if (level === 'INFO') {
-    return '#67e8f9';
-  }
-
+  if (level === 'CRITICAL') return '#ff3b5f';
+  if (level === 'HIGH') return '#ff6b4a';
+  if (level === 'MEDIUM') return '#ffa94d';
+  if (level === 'LOW') return '#80d4ff';
+  if (level === 'INFO') return '#67e8f9';
   return '#5cffbd';
 }
 
 function buildNodes(interactions: UnifiedInteractionResponse[]): TopologyNodeView[] {
   const total = interactions.length;
-
   return interactions.map((interaction, index) => {
     const angle = total === 1 ? -Math.PI / 2 : (-Math.PI / 2) + (index / total) * Math.PI * 2;
     const radius = 34;
-
     return {
       source: interaction.metadata.source,
       riskLevel: interaction.risk.level,
@@ -78,21 +61,16 @@ export function TopologyPanel({
   onSelectSource
 }: TopologyPanelProps): JSX.Element {
   const nodes = buildNodes(interactions);
-
-  const selectedInteraction =
-    selectedSource !== null
-      ? interactions.find((item) => item.metadata.source === selectedSource) ?? null
-      : interactions[0] ?? null;
-
+  const selectedInteraction = selectedSource !== null
+    ? interactions.find((item) => item.metadata.source === selectedSource) ?? null
+    : interactions[0] ?? null;
   const selectedNodeSource = selectedInteraction?.metadata.source ?? null;
 
   return (
     <section className={`panel topology-panel${compactMode ? ' compact-mode' : ''}`}>
-      <h2 className="panel-title">2.1D Enterprise Tactical Topology</h2>
+      <h2 className="panel-title">TOPOLOGY</h2>
 
-      <div
-        className={`topology-stage${isStreaming ? ' is-streaming' : ''} intensity-${animationIntensity.toLowerCase()}`}
-      >
+      <div className={`topology-stage${isStreaming ? ' is-streaming' : ''} intensity-${animationIntensity.toLowerCase()}`}>
         <svg className="beam-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {nodes.map((node) => (
             <line
@@ -139,28 +117,29 @@ export function TopologyPanel({
       </div>
 
       <div className="topology-footnote">
-        <span>Progress: {progress}%</span>
+        <span>进度: {progress}%</span>
         {!compactMode && <span>{latestAction}</span>}
       </div>
 
       <div className={`drilldown-panel${selectedInteraction ? ' active' : ''}`}>
         {selectedInteraction ? (
           <>
-            <h3>{selectedInteraction.metadata.source} Drill-down</h3>
+             <h3>{selectedInteraction.metadata.source} 钻取分析</h3>
+
             <p>{selectedInteraction.status.message}</p>
             <div className="drilldown-grid">
-              <span>Risk</span>
+              <span>风险值</span>
               <strong>
                 {selectedInteraction.risk.level} / {selectedInteraction.risk.score}
               </strong>
-              <span>Phase</span>
+              <span>阶段</span>
               <strong>{selectedInteraction.status.phase}</strong>
-              <span>Trace</span>
+              <span>追踪ID</span>
               <strong>{selectedInteraction.trace.traceId}</strong>
             </div>
           </>
         ) : (
-          <p>No interaction source selected yet.</p>
+          <p>请点击拓扑节点查看详情。</p>
         )}
       </div>
     </section>

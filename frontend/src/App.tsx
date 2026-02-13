@@ -654,7 +654,6 @@ export default function App(): JSX.Element {
             <EvidencePanel
               streamState={streamState}
               timelineEvents={timelineEvents}
-              interactions={sortedInteractions}
               compactMode={cognitivePolicy.compactMode}
               analysisCompletedTick={analysisCompletedTick}
             />
@@ -672,7 +671,7 @@ export default function App(): JSX.Element {
           </div>
         </section>
 
-        <section className={`topology-area${selectedInteraction ? ' has-drilldown' : ''}`}>
+        <section className="topology-area">
           <div className="topology-upper">
             <TopologyPanel
               targetAsset={config.targetAsset}
@@ -691,11 +690,9 @@ export default function App(): JSX.Element {
                 setSelectedSource(source);
               }}
             />
-          </div>
 
-          {selectedInteraction && (
-            <div className="topology-drilldown-mid">
-              <section className="panel drilldown-panel right-drilldown-panel active">
+            {selectedInteraction && (
+              <section className="panel drilldown-panel topology-drilldown-overlay active">
                 <h2 className="panel-title">钻取分析</h2>
                 <p className="drilldown-main-line">
                   数据源 <strong>{selectedInteraction.metadata.source}</strong> 已关联目标资产 <strong>{config.targetAsset}</strong>
@@ -710,8 +707,8 @@ export default function App(): JSX.Element {
                   <strong>{selectedInteraction.trace.traceId}</strong>
                 </div>
               </section>
-            </div>
-          )}
+            )}
+          </div>
 
           <div className="topology-status-fixed">
             <StatusPanel

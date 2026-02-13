@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react';
 import type {
   ActionStreamEvent,
+  CompleteData,
   CompleteStreamEvent,
   EvidenceStreamEvent,
   ProgressStreamEvent,
@@ -12,26 +13,189 @@ import type {
 interface EvidencePanelProps {
   streamState: 'idle' | 'connecting' | 'active';
   timelineEvents: ScenarioStreamEvent[];
-  interactions: UnifiedInteractionResponse[];
   compactMode: boolean;
   analysisCompletedTick: number;
 }
 
-type ModuleId = 'timeline' | 'evidence';
+type FeedDensityMode = 'LIVE' | 'FOCUS' | 'SUMMARY';
 
-const moduleOrder: ModuleId[] = ['timeline', 'evidence'];
+interface EventVisualMeta {
+  icon: string;
+  title: string;
+  agent: string;
+  lane: string;
+}
 
-const moduleTitleMap: Record<ModuleId, string> = {
-  timeline: 'ENTERPRISE REALTIME TIMELINE',
-  evidence: 'ENTERPRISE EVIDENCE FEED'
-};
+type FlowStateKind = 'inflight' | 'contested' | 'resolved';
 
-const moduleIconMap: Record<ModuleId, string> = {
-  timeline: '⏱',
-  evidence: '🔍'
-};
+interface FlowState {
+  kind: FlowStateKind;
+  label: string;
+}
 
-function getStreamEventMessage(event: ScenarioStreamEvent): string {
+interface FeedEventViewModel {
+  event: ScenarioStreamEvent;
+  visualMeta: EventVisualMeta;
+  flowState: FlowState;
+  timeLabel: string;
+  message: string;
+  progressValue: number | null;
+  evidenceInteraction: UnifiedInteractionResponse | null;
+  completeData: CompleteData | null;
+}
+
+function applyDensityMode(events: ScenarioStreamEvent[], mode: FeedDensityMode): ScenarioStreamEvent[] {
+  if (mode === 'LIVE') {
+    return events;
+  }
+
+  if (mode === 'SUMMARY') {
+    const selectedEvents = events.filter((event, index, list) => {
+      if (event.type === 'complete') {
+        return true;
+      }
+
+      if (event.type === 'evidence') {
+        const data = (event as EvidenceStreamEvent).data;
+        const interaction = data.interaction;
+        const risk = interaction?.risk.score ?? data.riskScore ?? 0;
+        const state = interaction?.status.state ?? data.state;
+
+        if (risk >= 70) {
+          return true;
+        }
+
+        if (state === 'PENDING_APPROVAL' || state === 'REJECTED' || state === 'FOUND') {
+          return true;
+        }
+
+        const nextEvidence = list.slice(index + 1).find((item) => item.type === 'evidence') as EvidenceStreamEvent | undefined;
+        const hasLaterSameSource = nextEvidence?.data.source === data.source;
+        if (!hasLaterSameSource) {
+          return true;
+        }
+      }
+
+      if (event.type === 'progress') {
+        const data = (event as ProgressStreamEvent).data;
+        const value = Number(data.value);
+        if (!Number.isFinite(value)) {
+          return false;
+        }
+
+        return value >= 100 || value === 50;
+      }
+
+      return false;
+    });
+
+    return selectedEvents;
+  }
+
+  return events.filter((event) => {
+    if (event.type !== 'progress') {
+      return true;
+    }
+
+    const data = (event as ProgressStreamEvent).data;
+    const value = Number(data.value);
+    if (!Number.isFinite(value)) {
+      return false;
+    }
+
+    return value % 20 === 0 || value >= 100;
+  });
+}
+
+interface LaneGroup {
+  id: string;
+  lane: string;
+  agent: string;
+  laneColor: string;
+  events: FeedEventViewModel[];
+}
+
+function getStreamStateLabel(streamState: 'idle' | 'connecting' | 'active'): string {
+  if (streamState === 'active') {
+    return '运行中';
+  }
+
+  if (streamState === 'connecting') {
+    return '连接中';
+  }
+
+  return '待机';
+}
+
+function normalizeLane(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'default';
+}
+
+function getLaneColor(lane: string): string {
+  let hash = 0;
+  for (let index = 0; index < lane.length; index += 1) {
+    hash = (hash << 5) - hash + lane.charCodeAt(index);
+    hash |= 0;
+  }
+
+  const hue = Math.abs(hash) % 360;
+  return `hsl(${hue} 88% 68%)`;
+}
+
+function getEventVisualMeta(event: ScenarioStreamEvent): EventVisualMeta {
+  if (event.type === 'thought') {
+    const data = (event as ThoughtStreamEvent).data;
+    const agent = data.agent ?? 'flow-coordinator';
+    return {
+      icon: '🧠',
+      title: 'Agent 思考',
+      agent,
+      lane: normalizeLane(agent)
+    };
+  }
+
+  if (event.type === 'action') {
+    const data = (event as ActionStreamEvent).data;
+    const source = data.source ?? 'flow-coordinator';
+    return {
+      icon: '⚙️',
+      title: 'Agent 执行',
+      agent: source,
+      lane: normalizeLane(source)
+    };
+  }
+
+  if (event.type === 'progress') {
+    const data = (event as ProgressStreamEvent).data;
+    const phase = data.phase ?? 'COLLECT';
+    return {
+      icon: '📶',
+      title: `阶段进度 · ${phase}`,
+      agent: 'flow-coordinator',
+      lane: normalizeLane(phase)
+    };
+  }
+
+  if (event.type === 'evidence') {
+    const data = (event as EvidenceStreamEvent).data;
+    const source = data.source ?? data.interaction?.metadata.source ?? 'unknown-source';
+    return {
+      icon: '🔎',
+      title: '证据写入',
+      agent: source,
+      lane: normalizeLane(source)
+    };
+  }
+
+  return {
+    icon: '✅',
+    title: '研判结论',
+    agent: 'flow-coordinator',
+    lane: 'decision'
+  };
+}
+
+function getEventMessage(event: ScenarioStreamEvent): string {
   if (event.type === 'thought') {
     return (event as ThoughtStreamEvent).data.message;
   }
@@ -47,172 +211,325 @@ function getStreamEventMessage(event: ScenarioStreamEvent): string {
 
   if (event.type === 'evidence') {
     const data = (event as EvidenceStreamEvent).data;
-    return `${data.source ?? 'UNKNOWN'} 证据已更新`;
+    return `${data.source ?? 'UNKNOWN'} 已提交证据并完成关联分析`;
   }
 
   return (event as CompleteStreamEvent).data.summary;
 }
 
-function getAgentIcon(interaction: UnifiedInteractionResponse | null, fallback: string): string {
-  if (interaction?.visual_hint.icon && interaction.visual_hint.icon.trim().length > 0) {
-    return interaction.visual_hint.icon;
+function getProgressValue(event: ScenarioStreamEvent): number | null {
+  if (event.type !== 'progress') {
+    return null;
   }
 
-  return fallback;
+  const value = Number((event as ProgressStreamEvent).data.value);
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+
+  return Math.max(0, Math.min(100, value));
 }
 
-function getStreamStateLabel(streamState: 'idle' | 'connecting' | 'active'): string {
-  if (streamState === 'active') {
-    return '运行中';
+function getEvidenceInteraction(event: ScenarioStreamEvent): UnifiedInteractionResponse | null {
+  if (event.type !== 'evidence') {
+    return null;
   }
 
-  if (streamState === 'connecting') {
-    return '连接中';
+  return (event as EvidenceStreamEvent).data.interaction ?? null;
+}
+
+function getCompleteData(event: ScenarioStreamEvent): CompleteData | null {
+  if (event.type !== 'complete') {
+    return null;
   }
 
-  return '待机';
+  return (event as CompleteStreamEvent).data;
+}
+
+function getFlowState(event: ScenarioStreamEvent): FlowState {
+  if (event.type === 'complete') {
+    return {
+      kind: 'resolved',
+      label: '收敛完成'
+    };
+  }
+
+  if (event.type === 'progress') {
+    const progress = getProgressValue(event);
+    if (progress !== null && progress >= 100) {
+      return {
+        kind: 'resolved',
+        label: '阶段完成'
+      };
+    }
+
+    return {
+      kind: 'inflight',
+      label: '处理中'
+    };
+  }
+
+  if (event.type === 'evidence') {
+    const data = (event as EvidenceStreamEvent).data;
+    const state = data.state ?? data.interaction?.status.state;
+
+    if (state === 'PENDING_APPROVAL' || state === 'FOUND') {
+      return {
+        kind: 'contested',
+        label: '待决策'
+      };
+    }
+
+    if (state === 'REJECTED') {
+      return {
+        kind: 'contested',
+        label: '有分歧'
+      };
+    }
+
+    if (state === 'MITIGATED' || state === 'BENIGN') {
+      return {
+        kind: 'resolved',
+        label: '已收敛'
+      };
+    }
+  }
+
+  return {
+    kind: 'inflight',
+    label: '处理中'
+  };
+}
+
+function formatEventTime(timestamp: string): string {
+  return new Date(timestamp).toLocaleTimeString([], { hour12: false });
 }
 
 export function EvidencePanel({
   streamState,
   timelineEvents,
-  interactions,
   compactMode,
   analysisCompletedTick
 }: EvidencePanelProps): JSX.Element {
-  const [collapsedModules, setCollapsedModules] = useState<Record<ModuleId, boolean>>({
-    timeline: false,
-    evidence: false
-  });
+  const [densityMode, setDensityMode] = useState<FeedDensityMode>('LIVE');
+  const hasManualDensityChoiceRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    if (streamState === 'connecting') {
-      setCollapsedModules({
-        timeline: false,
-        evidence: false
-      });
-    }
-  }, [streamState]);
-
-  useEffect(() => {
-    if (analysisCompletedTick <= 0) {
-      return;
-    }
-
-    setCollapsedModules({
-      timeline: true,
-      evidence: true
-    });
-  }, [analysisCompletedTick]);
-
-  const recentTimeline = useMemo(() => {
-    return timelineEvents.slice(-12).reverse();
+  const unifiedEvents = useMemo(() => {
+    return timelineEvents.slice(-48);
   }, [timelineEvents]);
 
-  const limitedInteractions = useMemo(() => {
-    return interactions.slice(0, 6);
-  }, [interactions]);
+  const filteredEvents = useMemo(() => {
+    return applyDensityMode(unifiedEvents, densityMode);
+  }, [densityMode, unifiedEvents]);
 
-  const evidenceAgentIcon = useMemo(() => {
-    return getAgentIcon(interactions[0] ?? null, moduleIconMap.evidence);
-  }, [interactions]);
+  const groupedEvents = useMemo(() => {
+    const groups: LaneGroup[] = [];
 
-  const toggleModule = (moduleId: ModuleId): void => {
-    setCollapsedModules((previous) => ({
-      ...previous,
-      [moduleId]: !previous[moduleId]
-    }));
+    filteredEvents.forEach((event, index) => {
+      const visualMeta = getEventVisualMeta(event);
+      const flowState = getFlowState(event);
+
+      const viewModel: FeedEventViewModel = {
+        event,
+        visualMeta,
+        flowState,
+        timeLabel: formatEventTime(event.timestamp),
+        message: getEventMessage(event),
+        progressValue: getProgressValue(event),
+        evidenceInteraction: getEvidenceInteraction(event),
+        completeData: getCompleteData(event)
+      };
+
+      const latestGroup = groups[groups.length - 1];
+      if (latestGroup && latestGroup.lane === visualMeta.lane && latestGroup.agent === visualMeta.agent) {
+        latestGroup.events.push(viewModel);
+        return;
+      }
+
+      groups.push({
+        id: `${visualMeta.lane}-${index}`,
+        lane: visualMeta.lane,
+        agent: visualMeta.agent,
+        laneColor: getLaneColor(visualMeta.lane),
+        events: [viewModel]
+      });
+    });
+
+    return groups;
+  }, [filteredEvents]);
+
+  const analysisFinished = analysisCompletedTick > 0 && streamState === 'idle';
+
+  useEffect(() => {
+    if (streamState === 'connecting' || streamState === 'active') {
+      if (!hasManualDensityChoiceRef.current && densityMode !== 'LIVE') {
+        setDensityMode('LIVE');
+      }
+    }
+  }, [densityMode, streamState]);
+
+  useEffect(() => {
+    if (analysisFinished && !hasManualDensityChoiceRef.current && densityMode !== 'FOCUS') {
+      setDensityMode('FOCUS');
+    }
+  }, [analysisFinished, densityMode]);
+
+  const updateDensityMode = (mode: FeedDensityMode): void => {
+    hasManualDensityChoiceRef.current = true;
+    setDensityMode(mode);
   };
 
   return (
-    <section className={`panel evidence-panel unified-feed-panel stream-${streamState}${compactMode ? ' compact-mode' : ''}`}>
+    <section
+      className={`panel evidence-panel unified-feed-panel stream-${streamState}${compactMode ? ' compact-mode' : ''}${analysisFinished ? ' analysis-finished' : ''} density-${densityMode.toLowerCase()}`}
+    >
       <h2 className="panel-title feed-title">
         <span>Evidence Feed</span>
-        <span className={`feed-stream-badge state-${streamState}`}>
-          <span className="feed-stream-dot" aria-hidden="true" />
-          {getStreamStateLabel(streamState)}
-        </span>
+
+        <div className="feed-title-controls">
+          <div className="scenario-mode-tabs feed-density-tabs" role="tablist" aria-label="Feed 密度模式">
+            <button
+              type="button"
+              className={`mode-tab ${densityMode === 'LIVE' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={densityMode === 'LIVE'}
+              onClick={() => updateDensityMode('LIVE')}
+            >
+              Live
+            </button>
+            <button
+              type="button"
+              className={`mode-tab ${densityMode === 'FOCUS' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={densityMode === 'FOCUS'}
+              onClick={() => updateDensityMode('FOCUS')}
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              className={`mode-tab ${densityMode === 'SUMMARY' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={densityMode === 'SUMMARY'}
+              onClick={() => updateDensityMode('SUMMARY')}
+            >
+              Summary
+            </button>
+          </div>
+
+          <span className={`feed-stream-badge state-${streamState}`}>
+            <span className="feed-stream-dot" aria-hidden="true" />
+            {getStreamStateLabel(streamState)}
+          </span>
+        </div>
       </h2>
 
-      <div className="feed-stream-shell">
-        {moduleOrder.map((moduleId) => {
-          const isCollapsed = collapsedModules[moduleId];
-          const moduleTitle = moduleTitleMap[moduleId];
-          const moduleAgentIcon = moduleId === 'evidence' ? evidenceAgentIcon : moduleIconMap[moduleId];
+      <div className="feed-stream-shell feed-event-stream">
+        {groupedEvents.length === 0 ? (
+          <p className="empty-state">等待 Start Realtime Stream 后展示多 Agent 协作分析流...</p>
+        ) : (
+          groupedEvents.map((group) => {
+            const laneStyle: CSSProperties = {
+              '--lane-color': group.laneColor
+            } as CSSProperties;
 
-          return (
-            <article key={moduleId} className={`feed-module-card${isCollapsed ? ' collapsed' : ''}`}>
-              <button type="button" className="feed-module-header" onClick={() => toggleModule(moduleId)}>
-                <span className="feed-module-agent">{moduleAgentIcon}</span>
-                <span className="feed-module-title">{moduleTitle}</span>
-                <span className="feed-module-toggle">{isCollapsed ? '展开' : '收起'}</span>
-              </button>
+            return (
+              <section key={group.id} className={`feed-lane-group lane-${group.lane}`} style={laneStyle}>
+                <header className="feed-lane-head">
+                  <span className="feed-lane-swatch" aria-hidden="true" />
+                  <span className="feed-lane-agent">Agent · {group.agent}</span>
+                  <span className="feed-lane-count">{group.events.length} 条事件</span>
+                </header>
 
-              {!isCollapsed && (
-                <div className="feed-module-content">
-                  {moduleId === 'timeline' && (
-                    <div className="timeline-stream-list">
-                      {recentTimeline.length === 0 ? (
-                        <p className="empty-state">等待实时时间线事件...</p>
-                      ) : (
-                        recentTimeline.map((event) => (
-                          <article key={event.id} className={`timeline-item type-${event.type}`}>
-                            <span className="time">{new Date(event.timestamp).toLocaleTimeString([], { hour12: false })}</span>
-                            <div className="content">
-                              <span className="phase">{event.type.toUpperCase()}</span>
-                              <p className="message">{getStreamEventMessage(event)}</p>
+                <div className="feed-lane-events">
+                  {group.events.map((viewModel) => {
+                    const {
+                      event,
+                      visualMeta,
+                      flowState,
+                      timeLabel,
+                      message,
+                      progressValue,
+                      evidenceInteraction,
+                      completeData
+                    } = viewModel;
+
+                    return (
+                      <article key={event.id} className={`feed-event-item type-${event.type}`}>
+                        <header className="feed-event-head">
+                          <span className="feed-event-icon" aria-hidden="true">
+                            {visualMeta.icon}
+                          </span>
+
+                          <div className="feed-event-heading">
+                            <p className="feed-event-title">{visualMeta.title}</p>
+                            <p className="feed-event-agent">Lane · {visualMeta.lane}</p>
+                          </div>
+
+                          <div className="feed-event-meta-right">
+                            <span className={`feed-flow-state ${flowState.kind}`}>{flowState.label}</span>
+                            <span className="feed-event-time">{timeLabel}</span>
+                          </div>
+                        </header>
+
+                        <div className="feed-event-body">
+                          <p className="feed-event-message">{message}</p>
+
+                          {progressValue !== null && (
+                            <div
+                              className="feed-event-progress"
+                              role="progressbar"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={progressValue}
+                              aria-label={`当前进度 ${progressValue}%`}
+                            >
+                              <span style={{ width: `${progressValue}%` }} />
                             </div>
-                          </article>
-                        ))
-                      )}
-                    </div>
-                  )}
+                          )}
 
-                  {moduleId === 'evidence' && (
-                    <div className="evidence-stream-list">
-                      {limitedInteractions.length === 0 ? (
-                        <p className="empty-state">等待证据流数据...</p>
-                      ) : (
-                        limitedInteractions.map((interaction) => (
-                          <article
-                            className="evidence-card"
-                            key={`${interaction.trace.traceId}:${interaction.metadata.source}`}
-                          >
-                            <div className="detail-row">
-                              <span className="label">来源</span>
-                              <span className="value">{interaction.metadata.source}</span>
+                          {evidenceInteraction && (
+                            <div className="feed-event-evidence-grid">
+                              <div className="detail-row">
+                                <span className="label">来源</span>
+                                <span className="value">{evidenceInteraction.metadata.source}</span>
+                              </div>
+
+                              <div className="detail-row">
+                                <span className="label">状态</span>
+                                <span className="value">{evidenceInteraction.status.phase} / {evidenceInteraction.status.state}</span>
+                              </div>
+
+                              <div className="detail-row">
+                                <span className="label">风险</span>
+                                <span className="value">{evidenceInteraction.risk.level} / {evidenceInteraction.risk.score}</span>
+                              </div>
+
+                              {!compactMode && (
+                                <pre className="feed-event-json">
+                                  {JSON.stringify(evidenceInteraction.evidence.content.normalizedData, null, 2)}
+                                </pre>
+                              )}
                             </div>
+                          )}
 
-                            <div className="detail-row">
-                              <span className="label">类型</span>
-                              <span className="value">{interaction.evidence.type}</span>
+                          {completeData && (
+                            <div className="feed-event-complete">
+                              <span className={`complete-badge action-${completeData.approvalGate.action.toLowerCase()}`}>
+                                {completeData.approvalGate.status} · {completeData.approvalGate.action}
+                              </span>
+                              <span className="complete-meta">交互节点 {completeData.interactionsCount}</span>
                             </div>
-
-                            <div className="detail-row">
-                              <span className="label">状态</span>
-                              <span className="value">{interaction.status.state}</span>
-                            </div>
-
-                            <div className="detail-row">
-                              <span className="label">风险</span>
-                              <span className="value">{interaction.risk.level} / {interaction.risk.score}</span>
-                            </div>
-
-                            {!compactMode && (
-                              <pre className="code-block">
-                                {JSON.stringify(interaction.evidence.content.normalizedData, null, 2)}
-                              </pre>
-                            )}
-                          </article>
-                        ))
-                      )}
-                    </div>
-                  )}
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
-              )}
-            </article>
-          );
-        })}
+              </section>
+            );
+          })
+        )}
       </div>
     </section>
   );

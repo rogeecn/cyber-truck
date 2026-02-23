@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type WheelEvent } from 'react';
 import type {
   ActionStreamEvent,
   CompleteData,
@@ -305,22 +305,50 @@ function formatEventTime(timestamp: string): string {
   return new Date(timestamp).toLocaleTimeString([], { hour12: false });
 }
 
+function bubbleWheelToFeedContainer<T extends HTMLElement>(
+  event: WheelEvent<T>,
+  feedContainer: HTMLDivElement | null
+): void {
+  if (feedContainer === null || event.deltaY === 0) {
+    return;
+  }
+
+  const scroller = event.currentTarget;
+  const scrollingDown = event.deltaY > 0;
+  const scrollingUp = event.deltaY < 0;
+  const reachedTop = scroller.scrollTop <= 0;
+  const reachedBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+
+  if ((scrollingDown && reachedBottom) || (scrollingUp && reachedTop)) {
+    event.preventDefault();
+    feedContainer.scrollTop += event.deltaY;
+  }
+}
+
+function isNearBottom(container: HTMLDivElement, threshold = 24): boolean {
+  return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
+}
+
 export function EvidencePanel({
   streamState,
   timelineEvents,
   compactMode,
   analysisCompletedTick
 }: EvidencePanelProps): JSX.Element {
-  const [densityMode, setDensityMode] = useState<FeedDensityMode>('LIVE');
-  const hasManualDensityChoiceRef = useRef<boolean>(false);
+  const [manualDensityMode, setManualDensityMode] = useState<FeedDensityMode | null>(null);
+  const feedStreamRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoFollowRef = useRef<boolean>(true);
 
   const unifiedEvents = useMemo(() => {
     return timelineEvents.slice(-48);
   }, [timelineEvents]);
 
   const filteredEvents = useMemo(() => {
-    return applyDensityMode(unifiedEvents, densityMode);
-  }, [densityMode, unifiedEvents]);
+    const autoDensityMode: FeedDensityMode =
+      manualDensityMode ?? (analysisCompletedTick > 0 && streamState === 'idle' ? 'FOCUS' : 'LIVE');
+
+    return applyDensityMode(unifiedEvents, autoDensityMode);
+  }, [analysisCompletedTick, manualDensityMode, streamState, unifiedEvents]);
 
   const groupedEvents = useMemo(() => {
     const groups: LaneGroup[] = [];
@@ -359,25 +387,32 @@ export function EvidencePanel({
   }, [filteredEvents]);
 
   const analysisFinished = analysisCompletedTick > 0 && streamState === 'idle';
-
-  useEffect(() => {
-    if (streamState === 'connecting' || streamState === 'active') {
-      if (!hasManualDensityChoiceRef.current && densityMode !== 'LIVE') {
-        setDensityMode('LIVE');
-      }
-    }
-  }, [densityMode, streamState]);
-
-  useEffect(() => {
-    if (analysisFinished && !hasManualDensityChoiceRef.current && densityMode !== 'FOCUS') {
-      setDensityMode('FOCUS');
-    }
-  }, [analysisFinished, densityMode]);
+  const densityMode: FeedDensityMode = manualDensityMode ?? (analysisFinished ? 'FOCUS' : 'LIVE');
 
   const updateDensityMode = (mode: FeedDensityMode): void => {
-    hasManualDensityChoiceRef.current = true;
-    setDensityMode(mode);
+    setManualDensityMode(mode);
   };
+
+  const handleFeedScroll = (): void => {
+    const container = feedStreamRef.current;
+    if (container === null) {
+      return;
+    }
+
+    shouldAutoFollowRef.current = isNearBottom(container);
+  };
+
+  useEffect(() => {
+    const container = feedStreamRef.current;
+    if (container === null) {
+      return;
+    }
+
+    if (shouldAutoFollowRef.current || isNearBottom(container)) {
+      container.scrollTop = container.scrollHeight;
+      shouldAutoFollowRef.current = true;
+    }
+  }, [filteredEvents, streamState]);
 
   return (
     <section
@@ -424,7 +459,7 @@ export function EvidencePanel({
         </div>
       </h2>
 
-      <div className="feed-stream-shell feed-event-stream">
+      <div className="feed-stream-shell feed-event-stream" ref={feedStreamRef} onScroll={handleFeedScroll}>
         {groupedEvents.length === 0 ? (
           <p className="empty-state">等待 Start Realtime Stream 后展示多 Agent 协作分析流...</p>
         ) : (
@@ -506,7 +541,10 @@ export function EvidencePanel({
                               </div>
 
                               {!compactMode && (
-                                <pre className="feed-event-json">
+                                <pre
+                                  className="feed-event-json"
+                                  onWheel={(event) => bubbleWheelToFeedContainer(event, feedStreamRef.current)}
+                                >
                                   {JSON.stringify(evidenceInteraction.evidence.content.normalizedData, null, 2)}
                                 </pre>
                               )}

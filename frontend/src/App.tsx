@@ -477,7 +477,13 @@ export default function App(): JSX.Element {
     emitAudio('stop');
   };
 
-  const handleStartStream = (): void => {
+  const handleStartStream = (overrideConfig?: MockScenarioConfig): void => {
+    const runtimeConfig = overrideConfig ?? config;
+
+    if (overrideConfig !== undefined) {
+      setConfig(overrideConfig);
+    }
+
     primeAudio();
     setError(null);
     setStreamState('connecting');
@@ -499,7 +505,7 @@ export default function App(): JSX.Element {
     emitAudio('streamStart');
 
     eventSourceRef.current = subscribeToStream(
-      config,
+      runtimeConfig,
       (event) => {
         if (!receivedStreamEventRef.current) {
           receivedStreamEventRef.current = true;

@@ -119,6 +119,12 @@ export interface ScenarioAnalysis {
   errorCode?: string;
 }
 
+export interface FinalConclusion {
+  summary: string;
+  explanation: string;
+  verdict: 'HIGH_RISK' | 'MEDIUM_RISK' | 'LOW_RISK' | 'NEEDS_REVIEW';
+}
+
 export interface ScenarioResult {
   scenarioId: ScenarioId;
   mode: ScenarioMode;
@@ -127,6 +133,7 @@ export interface ScenarioResult {
   approvalGate: ApprovalGate;
   summary: string;
   analysis?: ScenarioAnalysis;
+  final_conclusion?: FinalConclusion;
 }
 
 export type StreamEventType = 'thought' | 'action' | 'progress' | 'evidence' | 'complete';
@@ -182,6 +189,7 @@ export interface CompleteData {
   targetAsset: string;
   interactionsCount: number;
   analysis?: ScenarioAnalysis;
+  final_conclusion?: FinalConclusion;
 }
 
 export type EvidenceStreamEvent = StreamEventBase<'evidence', EvidenceData>;

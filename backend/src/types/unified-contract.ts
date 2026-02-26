@@ -111,8 +111,25 @@ export interface ScenarioAnalysis {
   errorCode?: string;
 }
 
+export interface FinalConclusion {
+  summary: string;
+  explanation: string;
+  verdict: 'HIGH_RISK' | 'MEDIUM_RISK' | 'LOW_RISK' | 'NEEDS_REVIEW';
+}
+
 export interface MockScenarioConfig {
   scenarioId: ScenarioId;
   mode: ScenarioMode;
   targetAsset: string;
+}
+
+export interface ScenarioResult {
+  scenarioId: ScenarioId;
+  mode: ScenarioMode;
+  targetAsset: string;
+  interactions: UnifiedInteractionResponse[];
+  approvalGate: ApprovalGate;
+  summary: string;
+  analysis?: ScenarioAnalysis;
+  final_conclusion?: FinalConclusion;
 }

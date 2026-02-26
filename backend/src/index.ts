@@ -1,8 +1,7 @@
 import { MockBuilder } from './builder/mock-builder';
 import { startMockServer } from './server';
 import { ScenarioMode } from './types/unified-contract';
-import type { ScenarioResult } from './builder/mock-builder';
-import type { ApprovalDecision, ScenarioId } from './types/unified-contract';
+import type { ApprovalDecision, ScenarioId, ScenarioResult } from './types/unified-contract';
 import type { MockServerOptions } from './server';
 
 export * from './types/unified-contract';

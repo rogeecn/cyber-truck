@@ -1,7 +1,14 @@
-import { MockBuilder, ScenarioResult } from './builder/mock-builder';
+import { MockBuilder } from './builder/mock-builder';
 import { getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
 import { CaseRunEvent, runScenarioCase } from './runtime/case-run';
-import { ApprovalDecision, ScenarioAnalysis, ScenarioId, ScenarioMode } from './types/unified-contract';
+import {
+  ApprovalDecision,
+  FinalConclusion,
+  ScenarioAnalysis,
+  ScenarioId,
+  ScenarioMode,
+  ScenarioResult
+} from './types/unified-contract';
 
 declare function require(moduleName: string): unknown;
 declare const process: {
@@ -253,6 +260,39 @@ function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
   };
 }
 
+function toHumanReadableConclusion(result: ScenarioResult): FinalConclusion {
+  const maxRisk = result.interactions.reduce((max, interaction) => {
+    return interaction.risk.score > max ? interaction.risk.score : max;
+  }, 0);
+
+  const topSource = result.interactions[0]?.metadata.source ?? 'UNKNOWN';
+  const approvalStatus = result.approvalGate.status;
+  const action = result.approvalGate.action;
+  const modelSource = result.analysis?.source ?? 'MOCK';
+
+  const verdict: FinalConclusion['verdict'] = maxRisk >= 85
+    ? 'HIGH_RISK'
+    : maxRisk >= 60
+      ? 'MEDIUM_RISK'
+      : maxRisk >= 30
+        ? 'LOW_RISK'
+        : 'NEEDS_REVIEW';
+
+  const summary = `最高风险 ${maxRisk}，主证据源 ${topSource}，审批状态 ${approvalStatus}`;
+  const explanation = [
+    `系统先基于 ${result.interactions.length} 个证据节点完成关联分析，当前最高风险分为 ${maxRisk}。`,
+    `主导证据来自 ${topSource}，建议动作为 ${action}。`,
+    `当前审批状态为 ${approvalStatus}，原因：${result.approvalGate.reason}。`,
+    `分析文本来源为 ${modelSource}，其中结构化证据与风险分由后端编排流程生成。`
+  ].join(' ');
+
+  return {
+    summary,
+    explanation,
+    verdict
+  };
+}
+
 async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): Promise<ScenarioResult> {
   const analysisEnabled = isAnalysisEnabled();
 
@@ -454,6 +494,7 @@ async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse):
   });
 
   const enriched = await enrichAnalysis(result, requestTraceId);
+  const finalConclusion = toHumanReadableConclusion(enriched);
 
   writeAgentLog('request.payload.completed', {
     traceId: requestTraceId,
@@ -461,10 +502,14 @@ async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse):
     analysisModel: enriched.analysis?.model,
     fallback: enriched.analysis?.fallback === true,
     elapsedMs: Date.now() - startedAt,
-    dynamicPath: caseRun.events.length > 0
+    dynamicPath: caseRun.events.length > 0,
+    finalVerdict: finalConclusion.verdict
   });
 
-  sendJson(res, 200, enriched);
+  sendJson(res, 200, {
+    ...enriched,
+    final_conclusion: finalConclusion
+  });
 }
 
 function isCveId(value: unknown): value is string {
@@ -532,6 +577,7 @@ async function handleCveIntake(req: IncomingMessage, res: ServerResponse): Promi
     request.targetAsset,
     request.decision
   ), requestTraceId);
+  const finalConclusion = toHumanReadableConclusion(scenarioResult);
 
   const severity = scenarioResult.interactions.reduce((max, interaction) => {
     return interaction.risk.score > max ? interaction.risk.score : max;
@@ -546,11 +592,15 @@ async function handleCveIntake(req: IncomingMessage, res: ServerResponse): Promi
     analysisSource: scenarioResult.analysis?.source,
     analysisModel: scenarioResult.analysis?.model,
     fallback: scenarioResult.analysis?.fallback === true,
+    finalVerdict: finalConclusion.verdict,
     elapsedMs: Date.now() - startedAt
   });
 
   sendJson(res, 200, {
-    scenarioResult,
+    scenarioResult: {
+      ...scenarioResult,
+      final_conclusion: finalConclusion
+    },
     intake: {
       cveId: request.cveId,
       pocSummary: request.pocSummary,
@@ -649,7 +699,8 @@ function buildStreamEvents(
     mode: result.mode,
     targetAsset: result.targetAsset,
     interactionsCount: result.interactions.length,
-    analysis: result.analysis
+    analysis: result.analysis,
+    final_conclusion: toHumanReadableConclusion(result)
   }));
 
   return events;

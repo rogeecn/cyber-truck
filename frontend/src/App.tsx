@@ -116,7 +116,8 @@ function buildFallbackEvents(result: ScenarioResult): ScenarioStreamEvent[] {
       mode: result.mode,
       targetAsset: result.targetAsset,
       interactionsCount: result.interactions.length,
-      analysis: result.analysis
+      analysis: result.analysis,
+      final_conclusion: result.final_conclusion
     }
   });
 
@@ -424,7 +425,7 @@ export default function App(): JSX.Element {
   const applyScenarioResult = (result: ScenarioResult): void => {
     setInteractions(result.interactions);
     setApprovalGate(result.approvalGate);
-    setSummary(result.summary);
+    setSummary(result.final_conclusion?.explanation ?? result.summary);
     const primarySource = result.interactions[0]?.metadata.source ?? null;
     setSelectedSource(primarySource);
   };
@@ -553,7 +554,7 @@ export default function App(): JSX.Element {
 
         if (event.type === 'complete') {
           setApprovalGate(event.data.approvalGate);
-          setSummary(event.data.summary);
+          setSummary(event.data.final_conclusion?.explanation ?? event.data.summary);
           setProgress(100);
           setAnalysisCompletedTick(Date.now());
           expectedCloseRef.current = true;

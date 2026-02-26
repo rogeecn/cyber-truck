@@ -214,7 +214,8 @@ function getEventMessage(event: ScenarioStreamEvent): string {
     return `${data.source ?? 'UNKNOWN'} 已提交证据并完成关联分析`;
   }
 
-  return (event as CompleteStreamEvent).data.summary;
+  const completeData = (event as CompleteStreamEvent).data;
+  return completeData.final_conclusion?.summary ?? completeData.summary;
 }
 
 function getProgressValue(event: ScenarioStreamEvent): number | null {
@@ -557,6 +558,12 @@ export function EvidencePanel({
                                 {completeData.approvalGate.status} · {completeData.approvalGate.action}
                               </span>
                               <span className="complete-meta">交互节点 {completeData.interactionsCount}</span>
+                              {completeData.final_conclusion && (
+                                <>
+                                  <span className="complete-meta">结论等级 {completeData.final_conclusion.verdict}</span>
+                                  <p className="feed-event-message">{completeData.final_conclusion.explanation}</p>
+                                </>
+                              )}
                             </div>
                           )}
                         </div>

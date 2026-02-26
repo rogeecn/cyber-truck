@@ -1,4 +1,4 @@
-import { MockBuilder, ScenarioResult } from '../builder/mock-builder';
+import { MockBuilder } from '../builder/mock-builder';
 import { getEDRInteraction } from '../mocks/edr';
 import { getNDRInteraction } from '../mocks/ndr';
 import { getNGFWInteraction } from '../mocks/ngfw';
@@ -8,6 +8,7 @@ import {
   MockScenarioConfig,
   ScenarioId,
   ScenarioMode,
+  ScenarioResult,
   UnifiedInteractionResponse
 } from '../types/unified-contract';
 

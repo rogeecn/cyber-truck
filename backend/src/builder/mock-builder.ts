@@ -6,22 +6,13 @@ import {
   ScenarioAnalysis,
   ScenarioId,
   ScenarioMode,
+  ScenarioResult,
   UnifiedInteractionResponse
 } from '../types/unified-contract';
 import { getEDRInteraction } from '../mocks/edr';
 import { getNDRInteraction } from '../mocks/ndr';
 import { getNGFWInteraction } from '../mocks/ngfw';
 import { getSurveyInteraction } from '../mocks/survey';
-
-export interface ScenarioResult {
-  scenarioId: ScenarioId;
-  mode: ScenarioMode;
-  targetAsset: string;
-  interactions: UnifiedInteractionResponse[];
-  approvalGate: ApprovalGate;
-  summary: string;
-  analysis?: ScenarioAnalysis;
-}
 
 function summarize(
   mode: ScenarioMode,

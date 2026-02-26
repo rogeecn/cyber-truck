@@ -602,8 +602,7 @@ export default function App(): JSX.Element {
     >
       <header className="app-header">
         <div className="app-title-group">
-          <p className="kicker">QAX · AICC</p>
-          <h1>企业安全研判大屏</h1>
+          <h1>AICC</h1>
         </div>
 
         <div className="header-controls">

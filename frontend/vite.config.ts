@@ -7,6 +7,7 @@ const BACKEND_TARGET = process.env.VITE_BACKEND_TARGET ?? 'http://127.0.0.1:3000
 export default defineConfig({
   plugins: [react()],
   server: {
+    allowedHosts: ['aicc.ipao.vip'],
     proxy: {
       '/api': {
         target: BACKEND_TARGET,

@@ -3,6 +3,12 @@ import { getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
 import { CaseRunEvent, runScenarioCase } from './runtime/case-run';
 import {
   ApprovalDecision,
+  ConclusionBlastRadius,
+  ConclusionContradiction,
+  ConclusionEvidenceRef,
+  ConclusionKeyFinding,
+  ConclusionNextDataRequest,
+  ConclusionRecommendedAction,
   FinalConclusion,
   ScenarioAnalysis,
   ScenarioId,
@@ -260,17 +266,287 @@ function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
   };
 }
 
-function toHumanReadableConclusion(result: ScenarioResult): FinalConclusion {
-  const maxRisk = result.interactions.reduce((max, interaction) => {
-    return interaction.risk.score > max ? interaction.risk.score : max;
-  }, 0);
+type ScenarioInteraction = ScenarioResult['interactions'][number];
 
-  const topSource = result.interactions[0]?.metadata.source ?? 'UNKNOWN';
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function toScalarText(value: unknown): string | null {
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+
+  if (Array.isArray(value)) {
+    const primitives = value.filter((item) => {
+      return typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean';
+    });
+
+    if (primitives.length > 0) {
+      return primitives.map((item) => String(item)).join(',');
+    }
+  }
+
+  return null;
+}
+
+function buildEvidenceRef(interaction: ScenarioInteraction): ConclusionEvidenceRef {
+  return {
+    source: interaction.metadata.source,
+    taskId: interaction.metadata.queryContext.taskId,
+    traceId: interaction.trace.traceId,
+    spanId: interaction.trace.spanId
+  };
+}
+
+function preferredIndicatorKeys(source: string): string[] {
+  if (source === 'NDR') {
+    return ['bytes_out', 'ja3_hash', 'src_ip', 'dst_ip', 'dst_port'];
+  }
+
+  if (source === 'EDR') {
+    return ['process_name', 'command_line', 'user', 'hash'];
+  }
+
+  if (source === 'NGFW') {
+    return ['rule_id', 'policy_name', 'action', 'dst_port'];
+  }
+
+  if (source === 'DNS') {
+    return ['query', 'domain', 'qname', 'answer', 'rrtype'];
+  }
+
+  if (source === 'IAM') {
+    return ['identity', 'user', 'action', 'resource', 'mfa'];
+  }
+
+  if (source === 'SURVEY') {
+    return ['cve', 'cve_id', 'exploitability', 'asset_exposure'];
+  }
+
+  if (source === 'THREAT_INTEL') {
+    return ['ioc', 'campaign', 'family', 'confidence'];
+  }
+
+  return [];
+}
+
+function collectIndicators(interaction: ScenarioInteraction): string[] {
+  const normalizedData = interaction.evidence.content.normalizedData;
+  const keys = preferredIndicatorKeys(interaction.metadata.source);
+  const picked = keys
+    .map((key) => {
+      const text = toScalarText(normalizedData[key]);
+      return text === null ? null : `${key}=${text}`;
+    })
+    .filter((item): item is string => item !== null);
+
+  if (picked.length > 0) {
+    return picked.slice(0, 4);
+  }
+
+  const fallback = Object.entries(normalizedData)
+    .map(([key, value]) => {
+      const text = toScalarText(value);
+      return text === null ? null : `${key}=${text}`;
+    })
+    .filter((item): item is string => item !== null);
+
+  return fallback.slice(0, 3);
+}
+
+function buildKeyFindings(sortedInteractions: ScenarioInteraction[]): ConclusionKeyFinding[] {
+  return sortedInteractions.slice(0, 3).map((interaction) => {
+    const indicators = collectIndicators(interaction);
+    const factors = interaction.risk.factors.slice(0, 2).join('；');
+    const indicatorSummary = indicators.length > 0 ? indicators.join('，') : '无关键指标';
+
+    return {
+      title: `${interaction.metadata.source} 证据指向 ${interaction.risk.level}`,
+      detail: `风险 ${interaction.risk.score} / 置信度 ${interaction.risk.confidence}。关键指标：${indicatorSummary}。风险因子：${factors || '暂无'}。状态：${interaction.status.phase}/${interaction.status.state}`,
+      evidence_refs: [buildEvidenceRef(interaction)]
+    };
+  });
+}
+
+function buildContradictions(
+  result: ScenarioResult,
+  sortedInteractions: ScenarioInteraction[],
+  maxRisk: number
+): ConclusionContradiction[] {
+  const contradictions: ConclusionContradiction[] = [];
+  const hasHighSignal = sortedInteractions.some((interaction) => {
+    return interaction.risk.score >= 75 || interaction.risk.level === 'CRITICAL' || interaction.risk.level === 'HIGH';
+  });
+  const benignSignals = sortedInteractions.filter((interaction) => {
+    return interaction.status.state === 'BENIGN' || interaction.risk.level === 'CLEAN' || interaction.risk.score <= 20;
+  });
+
+  if (hasHighSignal && benignSignals.length > 0) {
+    contradictions.push({
+      description: '高危证据与低风险基线并存，存在环境噪声或攻击链未完全闭合的可能。',
+      evidence_refs: benignSignals.slice(0, 2).map((interaction) => buildEvidenceRef(interaction))
+    });
+  }
+
+  if (maxRisk >= 85 && result.approvalGate.status === 'REJECTED') {
+    const top = sortedInteractions[0];
+    contradictions.push({
+      description: '高危信号已达到阻断阈值，但审批结果为 REJECTED，当前控制策略与风险等级存在偏差。',
+      evidence_refs: top ? [buildEvidenceRef(top)] : []
+    });
+  }
+
+  if (result.analysis?.fallback === true) {
+    contradictions.push({
+      description: '模型分析回退到 MOCK 文本，建议优先复核关键证据并补充人工解释。',
+      evidence_refs: sortedInteractions.slice(0, 1).map((interaction) => buildEvidenceRef(interaction))
+    });
+  }
+
+  return contradictions.slice(0, 3);
+}
+
+function buildBlastRadius(
+  sortedInteractions: ScenarioInteraction[],
+  maxRisk: number
+): ConclusionBlastRadius {
+  const sources = new Set(sortedInteractions.map((interaction) => interaction.metadata.source));
+  const top = sortedInteractions.slice(0, 2);
+
+  if (sources.has('NDR') && sources.has('EDR') && maxRisk >= 85) {
+    return {
+      scope: '目标资产已出现网络与主机双域高危信号，存在横向扩散与数据外传风险。',
+      rationale: 'NDR 异常外联与 EDR 可疑进程链同时命中，说明攻击链跨层联动。',
+      evidence_refs: top.map((interaction) => buildEvidenceRef(interaction))
+    };
+  }
+
+  if (sources.has('SURVEY') && sources.has('THREAT_INTEL')) {
+    return {
+      scope: '漏洞可利用性与威胁情报已形成闭环，风险主要集中在暴露资产与相邻业务链路。',
+      rationale: '暴露面与威胁画像同时命中时，需将同业务域资产纳入排查窗口。',
+      evidence_refs: top.map((interaction) => buildEvidenceRef(interaction))
+    };
+  }
+
+  return {
+    scope: '风险主要局限于当前目标资产，建议沿同网段与同账号边界扩展复核。',
+    rationale: '现阶段证据集中在单资产上下文，尚未观察到跨业务域扩散证据。',
+    evidence_refs: top.map((interaction) => buildEvidenceRef(interaction))
+  };
+}
+
+function buildRecommendedActions(
+  result: ScenarioResult,
+  sortedInteractions: ScenarioInteraction[],
+  maxRisk: number
+): ConclusionRecommendedAction[] {
+  const topRefs = sortedInteractions.slice(0, 2).map((interaction) => buildEvidenceRef(interaction));
+  const actions: ConclusionRecommendedAction[] = [
+    {
+      id: 'act-harmless-verify',
+      title: '执行无害化扩展取证',
+      priority: maxRisk >= 85 ? 'P0' : 'P1',
+      requiresApproval: false,
+      steps: [
+        '将高风险来源的查询窗口扩展到 1h 并按资产 pivot 复核同类事件。',
+        '对主机进程链与网络连接做二次关联，确认是否存在持续会话或重复命中。'
+      ],
+      rationale: '先补充可审计证据可降低误判概率，并满足高风险动作前的无害化验证要求。',
+      evidence_refs: topRefs
+    }
+  ];
+
+  if (result.approvalGate.action === 'BLOCK' || result.approvalGate.status === 'PENDING') {
+    actions.unshift({
+      id: 'act-approval-block',
+      title: '发起阻断审批并准备执行 BLOCK',
+      priority: 'P0',
+      requiresApproval: true,
+      gateStatus: result.approvalGate.status,
+      steps: [
+        '在审批单中附上关键证据与 trace/span 锚点。',
+        '审批通过后执行阻断；若拒绝则保持观察并继续扩大证据覆盖。'
+      ],
+      rationale: `当前审批状态 ${result.approvalGate.status}，且最高风险 ${maxRisk} 已达到高危处置门限。`,
+      evidence_refs: topRefs
+    });
+  }
+
+  if (result.approvalGate.status === 'REJECTED') {
+    actions.push({
+      id: 'act-rejected-contain',
+      title: '阻断被拒后进入强化观察',
+      priority: 'P1',
+      requiresApproval: false,
+      gateStatus: result.approvalGate.status,
+      steps: [
+        '提升实时告警阈值敏感度并保留关键证据快照。',
+        '按业务窗口设置复评时间点，避免长期处于不决状态。'
+      ],
+      rationale: '审批拒绝并不代表风险消失，需要以观测与复评控制 residual risk。',
+      evidence_refs: topRefs
+    });
+  }
+
+  return actions.slice(0, 3);
+}
+
+function buildNextDataRequests(sortedInteractions: ScenarioInteraction[]): ConclusionNextDataRequest[] {
+  return sortedInteractions.slice(0, 2).map((interaction) => {
+    return {
+      source: interaction.metadata.source,
+      params: {
+        ...interaction.metadata.queryContext.params,
+        extension_window: '1h',
+        followup: true
+      },
+      purpose: `补充 ${interaction.metadata.source} 证据以验证当前高风险信号是否持续。`,
+      evidence_refs: [buildEvidenceRef(interaction)]
+    };
+  });
+}
+
+function computeConclusionConfidence(
+  sortedInteractions: ScenarioInteraction[],
+  contradictionsCount: number
+): number {
+  if (sortedInteractions.length === 0) {
+    return 0.42;
+  }
+
+  const weighted = sortedInteractions.reduce((sum, interaction) => {
+    return sum + interaction.risk.score * (interaction.risk.confidence / 100);
+  }, 0);
+  const totalRisk = sortedInteractions.reduce((sum, interaction) => sum + interaction.risk.score, 0);
+  const weightedConfidence = totalRisk > 0 ? weighted / totalRisk : 0.5;
+  const sourceCoverage = Math.min(new Set(sortedInteractions.map((interaction) => interaction.metadata.source)).size / 5, 1);
+  const contradictionPenalty = contradictionsCount * 0.08;
+
+  return Math.round(clamp(0.45 + weightedConfidence * 0.45 + sourceCoverage * 0.1 - contradictionPenalty, 0.15, 0.98) * 100) / 100;
+}
+
+function toHumanReadableConclusion(result: ScenarioResult): FinalConclusion {
+  const sortedInteractions = [...result.interactions].sort((left, right) => {
+    return right.risk.score - left.risk.score;
+  });
+
+  const maxRisk = sortedInteractions[0]?.risk.score ?? 0;
+  const topSource = sortedInteractions[0]?.metadata.source ?? 'UNKNOWN';
   const approvalStatus = result.approvalGate.status;
   const action = result.approvalGate.action;
   const modelSource = result.analysis?.source ?? 'MOCK';
 
-  const verdict: FinalConclusion['verdict'] = maxRisk >= 85
+  const contradictions = buildContradictions(result, sortedInteractions, maxRisk);
+  const keyFindings = buildKeyFindings(sortedInteractions);
+  const confidence = computeConclusionConfidence(sortedInteractions, contradictions.length);
+
+  let verdict: FinalConclusion['verdict'] = maxRisk >= 85
     ? 'HIGH_RISK'
     : maxRisk >= 60
       ? 'MEDIUM_RISK'
@@ -278,18 +554,49 @@ function toHumanReadableConclusion(result: ScenarioResult): FinalConclusion {
         ? 'LOW_RISK'
         : 'NEEDS_REVIEW';
 
-  const summary = `最高风险 ${maxRisk}，主证据源 ${topSource}，审批状态 ${approvalStatus}`;
-  const explanation = [
-    `系统先基于 ${result.interactions.length} 个证据节点完成关联分析，当前最高风险分为 ${maxRisk}。`,
-    `主导证据来自 ${topSource}，建议动作为 ${action}。`,
-    `当前审批状态为 ${approvalStatus}，原因：${result.approvalGate.reason}。`,
-    `分析文本来源为 ${modelSource}，其中结构化证据与风险分由后端编排流程生成。`
-  ].join(' ');
+  if (contradictions.length > 0 && maxRisk < 60) {
+    verdict = 'NEEDS_REVIEW';
+  }
+
+  const blastRadius = buildBlastRadius(sortedInteractions, maxRisk);
+  const recommendedActions = buildRecommendedActions(result, sortedInteractions, maxRisk);
+  const nextDataRequests = buildNextDataRequests(sortedInteractions);
+
+  const summary = `结论 ${verdict}｜最高风险 ${maxRisk}（${topSource}）｜审批 ${approvalStatus}/${action}｜置信度 ${Math.round(confidence * 100)}%`;
+
+  const narrative = [
+    `系统已基于 ${result.interactions.length} 个证据节点完成收敛分析，主导信号来自 ${topSource}。`,
+    keyFindings[0] ? `关键发现：${keyFindings[0].detail}` : '关键发现不足，建议继续补充证据。',
+    `当前审批状态为 ${approvalStatus}，建议动作 ${action}，原因：${result.approvalGate.reason}。`,
+    `爆炸半径判断：${blastRadius.scope}`
+  ];
+
+  if (result.analysis?.text) {
+    narrative.push(`模型补充（${modelSource}）：${result.analysis.text}`);
+  }
+
+  if (contradictions.length > 0) {
+    narrative.push(`冲突提示：${contradictions.map((item) => item.description).join('；')}`);
+  }
+
+  const openQuestions = [
+    ...contradictions.map((item) => item.description),
+    result.approvalGate.status === 'PENDING'
+      ? '审批尚未完成，需确认业务影响窗口后再执行高风险动作。'
+      : '是否需要扩大同网段资产排查范围以确认是否存在横向活动。'
+  ].slice(0, 4);
 
   return {
     summary,
-    explanation,
-    verdict
+    explanation: narrative.join(' '),
+    verdict,
+    confidence,
+    key_findings: keyFindings,
+    contradictions,
+    blast_radius: blastRadius,
+    recommended_actions: recommendedActions,
+    next_data_requests: nextDataRequests,
+    open_questions: openQuestions
   };
 }
 

@@ -3,6 +3,7 @@ import type {
   ActionStreamEvent,
   CompleteData,
   CompleteStreamEvent,
+  ConclusionRecommendedAction,
   EvidenceStreamEvent,
   ProgressStreamEvent,
   ScenarioStreamEvent,
@@ -180,6 +181,34 @@ function getCompleteData(event: ScenarioStreamEvent): CompleteData | null {
   }
 
   return (event as CompleteStreamEvent).data;
+}
+
+function formatActionPriority(priority: ConclusionRecommendedAction['priority']): string {
+  if (priority === 'P0') {
+    return 'P0 · 立即执行';
+  }
+
+  if (priority === 'P1') {
+    return 'P1 · 优先跟进';
+  }
+
+  return 'P2 · 常规跟进';
+}
+
+function joinEvidenceRefs(completeData: CompleteData): string {
+  if (!completeData.final_conclusion?.key_findings) {
+    return '无';
+  }
+
+  const refs = completeData.final_conclusion.key_findings
+    .flatMap((item) => item.evidence_refs)
+    .map((item) => `${item.source}/${item.taskId ?? 'task-unknown'}`);
+
+  if (refs.length === 0) {
+    return '无';
+  }
+
+  return refs.slice(0, 4).join(' · ');
 }
 
 function getFlowState(event: ScenarioStreamEvent): FlowState {
@@ -455,7 +484,107 @@ export function EvidencePanel({
                               {completeData.final_conclusion && (
                                 <>
                                   <span className="complete-meta">结论等级 {completeData.final_conclusion.verdict}</span>
+                                  {typeof completeData.final_conclusion.confidence === 'number' && (
+                                    <span className="complete-meta">置信度 {Math.round(completeData.final_conclusion.confidence * 100)}%</span>
+                                  )}
                                   <p className="feed-event-message">{completeData.final_conclusion.explanation}</p>
+
+                                  {completeData.analysis && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">模型分析补充</p>
+                                      <p className="feed-event-message">
+                                        {completeData.analysis.source} / {completeData.analysis.model}
+                                        {completeData.analysis.fallback ? '（fallback）' : ''}
+                                      </p>
+                                      <p className="feed-event-message">{completeData.analysis.text}</p>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.key_findings && completeData.final_conclusion.key_findings.length > 0 && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">关键发现</p>
+                                      <ul className="feed-conclusion-list">
+                                        {completeData.final_conclusion.key_findings.map((finding, findingIndex) => (
+                                          <li key={`${finding.title}-${findingIndex}`}>
+                                            <strong>{finding.title}</strong>
+                                            <span>{finding.detail}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.blast_radius && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">影响面研判</p>
+                                      <p className="feed-event-message">{completeData.final_conclusion.blast_radius.scope}</p>
+                                      <p className="feed-event-message">依据：{completeData.final_conclusion.blast_radius.rationale}</p>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.recommended_actions && completeData.final_conclusion.recommended_actions.length > 0 && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">AI 建议动作</p>
+                                      <ul className="feed-conclusion-list action-list">
+                                        {completeData.final_conclusion.recommended_actions.map((action) => (
+                                          <li key={action.id}>
+                                            <strong>{action.title}（{formatActionPriority(action.priority)}）</strong>
+                                            <span>{action.rationale}</span>
+                                            <span>
+                                              审批要求：{action.requiresApproval ? `需要（${action.gateStatus ?? 'UNKNOWN'}）` : '不需要'}
+                                            </span>
+                                            <ol>
+                                              {action.steps.map((step, stepIndex) => (
+                                                <li key={`${action.id}-step-${stepIndex}`}>{step}</li>
+                                              ))}
+                                            </ol>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.contradictions && completeData.final_conclusion.contradictions.length > 0 && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">冲突与待复核项</p>
+                                      <ul className="feed-conclusion-list">
+                                        {completeData.final_conclusion.contradictions.map((item, itemIndex) => (
+                                          <li key={`contradiction-${itemIndex}`}>
+                                            <span>{item.description}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.open_questions && completeData.final_conclusion.open_questions.length > 0 && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">开放问题</p>
+                                      <ul className="feed-conclusion-list">
+                                        {completeData.final_conclusion.open_questions.map((question, questionIndex) => (
+                                          <li key={`question-${questionIndex}`}>
+                                            <span>{question}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {completeData.final_conclusion.next_data_requests && completeData.final_conclusion.next_data_requests.length > 0 && (
+                                    <div className="feed-conclusion-section">
+                                      <p className="feed-conclusion-title">下一步取数建议</p>
+                                      <ul className="feed-conclusion-list">
+                                        {completeData.final_conclusion.next_data_requests.map((request, requestIndex) => (
+                                          <li key={`${request.source}-${requestIndex}`}>
+                                            <strong>{request.source}</strong>
+                                            <span>{request.purpose}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  <span className="complete-meta">证据引用 {joinEvidenceRefs(completeData)}</span>
                                 </>
                               )}
                             </div>

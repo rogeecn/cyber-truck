@@ -119,10 +119,59 @@ export interface ScenarioAnalysis {
   errorCode?: string;
 }
 
+export interface ConclusionEvidenceRef {
+  source: string;
+  taskId?: string;
+  traceId?: string;
+  spanId?: string;
+}
+
+export interface ConclusionKeyFinding {
+  title: string;
+  detail: string;
+  evidence_refs: ConclusionEvidenceRef[];
+}
+
+export interface ConclusionContradiction {
+  description: string;
+  evidence_refs: ConclusionEvidenceRef[];
+}
+
+export interface ConclusionBlastRadius {
+  scope: string;
+  rationale: string;
+  evidence_refs: ConclusionEvidenceRef[];
+}
+
+export interface ConclusionRecommendedAction {
+  id: string;
+  title: string;
+  priority: 'P0' | 'P1' | 'P2';
+  requiresApproval: boolean;
+  gateStatus?: ApprovalStatus;
+  steps: string[];
+  rationale: string;
+  evidence_refs: ConclusionEvidenceRef[];
+}
+
+export interface ConclusionNextDataRequest {
+  source: string;
+  params: Record<string, unknown>;
+  purpose: string;
+  evidence_refs?: ConclusionEvidenceRef[];
+}
+
 export interface FinalConclusion {
   summary: string;
   explanation: string;
   verdict: 'HIGH_RISK' | 'MEDIUM_RISK' | 'LOW_RISK' | 'NEEDS_REVIEW';
+  confidence?: number;
+  key_findings?: ConclusionKeyFinding[];
+  contradictions?: ConclusionContradiction[];
+  blast_radius?: ConclusionBlastRadius;
+  recommended_actions?: ConclusionRecommendedAction[];
+  next_data_requests?: ConclusionNextDataRequest[];
+  open_questions?: string[];
 }
 
 export interface ScenarioResult {

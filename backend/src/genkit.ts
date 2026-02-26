@@ -49,6 +49,15 @@ export interface GenkitHandle {
 }
 
 let cachedHandle: GenkitHandle | null | undefined;
+let cachedLoadErrorMessage: string | null | undefined;
+
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error && typeof error.message === 'string' && error.message.length > 0) {
+    return error.message;
+  }
+
+  return 'Unknown Genkit initialization error';
+}
 
 function getConfiguredModelId(): string {
   const raw = process.env.AI_ANALYSIS_MODEL?.trim();
@@ -139,12 +148,14 @@ function loadGenkitHandle(): GenkitHandle | null {
     const genkitModule = require('genkit') as GenkitModule;
     const parsedModel = parseAnalysisModel();
 
-    if (parsedModel.provider === 'compat') {
-      return buildCompatHandle(genkitModule, parsedModel);
-    }
+    const handle = parsedModel.provider === 'compat'
+      ? buildCompatHandle(genkitModule, parsedModel)
+      : buildGoogleHandle(genkitModule, parsedModel);
 
-    return buildGoogleHandle(genkitModule, parsedModel);
-  } catch {
+    cachedLoadErrorMessage = null;
+    return handle;
+  } catch (error) {
+    cachedLoadErrorMessage = toErrorMessage(error);
     return null;
   }
 }
@@ -156,4 +167,9 @@ export function getGenkitHandle(): GenkitHandle | null {
 
   cachedHandle = loadGenkitHandle();
   return cachedHandle;
+}
+
+
+export function getLastGenkitLoadErrorMessage(): string | null {
+  return cachedLoadErrorMessage ?? null;
 }

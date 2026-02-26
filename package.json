@@ -5,7 +5,8 @@
   "scripts": {
     "setup": "npm --prefix backend install && npm --prefix frontend install",
     "dev": "bash -c 'set -a; [ -f .env ] && source .env; set +a; export VITE_BACKEND_TARGET=${VITE_BACKEND_TARGET:-http://127.0.0.1:${MOCK_SERVER_PORT:-3000}}; export VITE_DEV_PORT=${VITE_DEV_PORT:-5173}; npx concurrently -n BACKEND,FRONTEND -c blue,green \"npm --prefix backend run start\" \"npm --prefix frontend run dev -- --strictPort --port ${VITE_DEV_PORT}\"'",
-    "dev:ai": "bash -c 'set -a; [ -f .env ] && source .env; set +a; export VITE_BACKEND_TARGET=${VITE_BACKEND_TARGET:-http://127.0.0.1:${MOCK_SERVER_PORT:-3000}}; export VITE_DEV_PORT=${VITE_DEV_PORT:-5173}; npx concurrently -n BACKEND,FRONTEND -c blue,green \"npm --prefix backend run start:ai\" \"npm --prefix frontend run dev -- --strictPort --port ${VITE_DEV_PORT}\"'"
+    "dev:ai": "bash -c 'set -a; [ -f .env ] && source .env; set +a; export VITE_BACKEND_TARGET=${VITE_BACKEND_TARGET:-http://127.0.0.1:${MOCK_SERVER_PORT:-3000}}; export VITE_DEV_PORT=${VITE_DEV_PORT:-5173}; npx concurrently -n BACKEND,FRONTEND -c blue,green \"npm --prefix backend run start:ai\" \"npm --prefix frontend run dev -- --strictPort --port ${VITE_DEV_PORT}\"'",
+    "check:ai": "npm --prefix backend run check:ai"
   },
   "devDependencies": {
     "concurrently": "9.2.1"

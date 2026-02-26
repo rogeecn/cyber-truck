@@ -9,6 +9,7 @@
   "scripts": {
     "start": "bash -c 'set -a; [ -f ../.env ] && source ../.env; set +a; tsx src/run-mock-server.ts'",
     "start:ai": "bash -c 'set -a; [ -f ../.env ] && source ../.env; set +a; AI_ANALYSIS_ENABLED=1 tsx src/run-mock-server.ts'",
+    "check:ai": "bash -c 'set -a; [ -f ../.env ] && source ../.env; set +a; tsx src/check-ai.ts'",
     "dev": "tsx watch src/run-mock-server.ts"
   },
   "dependencies": {

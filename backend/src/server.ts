@@ -1,10 +1,11 @@
 import { MockBuilder, ScenarioResult } from './builder/mock-builder';
-import { getGenkitHandle } from './genkit';
+import { getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
 import { ApprovalDecision, ScenarioAnalysis, ScenarioId, ScenarioMode } from './types/unified-contract';
 
 declare function require(moduleName: string): unknown;
 declare const process: {
   env: Record<string, string | undefined>;
+  stdout: { write(text: string): void };
 };
 type TimerHandle = unknown;
 declare function setTimeout(handler: () => void, timeout: number): TimerHandle;
@@ -39,11 +40,24 @@ type CreateServer = (
 const httpModule = require('node:http') as { createServer: CreateServer };
 const { createServer } = httpModule;
 
+function writeAgentLog(stage: string, fields: Record<string, unknown> = {}): void {
+  process.stdout.write(`[agent-flow] ${JSON.stringify({ ts: new Date().toISOString(), stage, ...fields })}\n`);
+}
+
+function createRequestTraceId(): string {
+  return `req-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function resolveProviderFromModel(modelId: string): 'google' | 'compat' {
+  return modelId.startsWith('compat:') ? 'compat' : 'google';
+}
+
 interface ScenarioPayloadRequest {
   scenarioId: ScenarioId;
   mode: ScenarioMode;
   targetAsset?: string;
   decision?: ApprovalDecision;
+  traceId?: string;
 }
 
 interface CveIntakeRequest {
@@ -51,6 +65,7 @@ interface CveIntakeRequest {
   pocSummary: string;
   targetAsset?: string;
   decision?: ApprovalDecision;
+  traceId?: string;
 }
 
 interface ErrorResponse {
@@ -143,9 +158,30 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutCode: str
   });
 }
 
-async function generateModelAnalysis(result: ScenarioResult): Promise<ScenarioAnalysis> {
+async function generateModelAnalysis(
+  result: ScenarioResult,
+  requestTraceId: string
+): Promise<ScenarioAnalysis> {
+  const provider = resolveProviderFromModel(RESOLVED_MODEL_ID);
+  writeAgentLog('analysis.model.begin', {
+    traceId: requestTraceId,
+    provider,
+    model: RESOLVED_MODEL_ID,
+    timeoutMs: ANALYSIS_TIMEOUT_MS,
+    scenarioId: result.scenarioId,
+    mode: result.mode
+  });
+
   const genkit = getGenkitHandle();
   if (genkit === null) {
+    const loadErrorMessage = getLastGenkitLoadErrorMessage() ?? 'Genkit runtime unavailable or not configured';
+    writeAgentLog('analysis.model.unavailable', {
+      traceId: requestTraceId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      reason: loadErrorMessage
+    });
+
     throw new HttpError(503, 'AI_ANALYSIS_UNAVAILABLE', 'Genkit runtime unavailable or not configured');
   }
 
@@ -157,30 +193,54 @@ async function generateModelAnalysis(result: ScenarioResult): Promise<ScenarioAn
     `Context JSON: ${JSON.stringify(buildAnalysisContext(result))}`
   ].join('\n');
 
-  const response = await withTimeout(
-    genkit.generate({
-      model: genkit.model,
-      prompt,
-      config: {
-        temperature: 0.2
-      }
-    }),
-    ANALYSIS_TIMEOUT_MS,
-    'AI_ANALYSIS_TIMEOUT'
-  );
+  const startedAt = Date.now();
 
-  const text = response.text?.trim();
-  if (typeof text !== 'string' || text.length === 0) {
-    throw new HttpError(502, 'AI_ANALYSIS_EMPTY', 'AI analysis returned empty text');
+  try {
+    const response = await withTimeout(
+      genkit.generate({
+        model: genkit.model,
+        prompt,
+        config: {
+          temperature: 0.2
+        }
+      }),
+      ANALYSIS_TIMEOUT_MS,
+      'AI_ANALYSIS_TIMEOUT'
+    );
+
+    const text = response.text?.trim();
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new HttpError(502, 'AI_ANALYSIS_EMPTY', 'AI analysis returned empty text');
+    }
+
+    writeAgentLog('analysis.model.success', {
+      traceId: requestTraceId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      latencyMs: Date.now() - startedAt,
+      promptChars: prompt.length,
+      responseChars: text.length
+    });
+
+    return {
+      source: 'MODEL',
+      model: RESOLVED_MODEL_ID,
+      text,
+      generatedAt: new Date().toISOString(),
+      confidence: 0.78
+    };
+  } catch (error) {
+    writeAgentLog('analysis.model.error', {
+      traceId: requestTraceId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      latencyMs: Date.now() - startedAt,
+      errorCode: error instanceof HttpError ? error.code : 'AI_ANALYSIS_ERROR',
+      errorMessage: error instanceof Error ? error.message : 'Unknown error'
+    });
+
+    throw error;
   }
-
-  return {
-    source: 'MODEL',
-    model: RESOLVED_MODEL_ID,
-    text,
-    generatedAt: new Date().toISOString(),
-    confidence: 0.78
-  };
 }
 
 function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
@@ -192,22 +252,48 @@ function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
   };
 }
 
-async function enrichAnalysis(result: ScenarioResult): Promise<ScenarioResult> {
-  if (!isAnalysisEnabled()) {
+async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): Promise<ScenarioResult> {
+  const analysisEnabled = isAnalysisEnabled();
+
+  writeAgentLog('analysis.enrich.begin', {
+    traceId: requestTraceId,
+    scenarioId: result.scenarioId,
+    mode: result.mode,
+    targetAsset: result.targetAsset,
+    interactions: result.interactions.length,
+    enabled: analysisEnabled,
+    provider: resolveProviderFromModel(RESOLVED_MODEL_ID),
+    model: RESOLVED_MODEL_ID
+  });
+
+  if (!analysisEnabled) {
+    writeAgentLog('analysis.enrich.skip', {
+      traceId: requestTraceId,
+      reason: 'AI_ANALYSIS_DISABLED'
+    });
+
     return result;
   }
 
   try {
-    const analysis = await generateModelAnalysis(result);
-    return {
+    const analysis = await generateModelAnalysis(result, requestTraceId);
+    const enrichedResult = {
       ...result,
       analysis
     };
+
+    writeAgentLog('analysis.enrich.success', {
+      traceId: requestTraceId,
+      source: analysis.source,
+      model: analysis.model,
+      fallback: false
+    });
+
+    return enrichedResult;
   } catch (error) {
     const code = error instanceof HttpError ? error.code : 'AI_ANALYSIS_ERROR';
     const fallback = buildMockFallbackAnalysis(result);
-
-    return {
+    const enrichedResult = {
       ...result,
       analysis: {
         ...fallback,
@@ -215,6 +301,15 @@ async function enrichAnalysis(result: ScenarioResult): Promise<ScenarioResult> {
         errorCode: code
       }
     };
+
+    writeAgentLog('analysis.enrich.fallback', {
+      traceId: requestTraceId,
+      errorCode: code,
+      fallbackSource: fallback.source,
+      fallbackModel: fallback.model
+    });
+
+    return enrichedResult;
   }
 }
 
@@ -250,7 +345,7 @@ function isApprovalDecision(value: unknown): value is ApprovalDecision {
   return value === 'APPROVE' || value === 'REJECT';
 }
 
-function validateRequest(body: unknown): ScenarioPayloadRequest {
+function validateRequest(body: unknown, requestTraceId: string): ScenarioPayloadRequest {
   if (typeof body !== 'object' || body === null) {
     throw new HttpError(400, 'INVALID_REQUEST', 'Request body must be a JSON object');
   }
@@ -277,7 +372,8 @@ function validateRequest(body: unknown): ScenarioPayloadRequest {
     scenarioId: payload.scenarioId,
     mode: payload.mode,
     targetAsset: payload.targetAsset as string | undefined,
-    decision: payload.decision as ApprovalDecision | undefined
+    decision: payload.decision as ApprovalDecision | undefined,
+    traceId: requestTraceId
   };
 }
 
@@ -310,16 +406,47 @@ function parseJson(raw: string): unknown {
 }
 
 async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const requestTraceId = createRequestTraceId();
+  const startedAt = Date.now();
+  writeAgentLog('request.payload.begin', {
+    traceId: requestTraceId,
+    route: '/api/mock/scenario/payload'
+  });
+
   const raw = await readBody(req);
   const json = parseJson(raw);
-  const request = validateRequest(json);
+  const request = validateRequest(json, requestTraceId);
+
+  writeAgentLog('request.payload.validated', {
+    traceId: requestTraceId,
+    scenarioId: request.scenarioId,
+    mode: request.mode,
+    targetAsset: request.targetAsset
+  });
+
   const result = MockBuilder.build(
     request.scenarioId,
     request.mode,
     request.targetAsset,
     request.decision
   );
-  const enriched = await enrichAnalysis(result);
+
+  writeAgentLog('request.payload.mock.ready', {
+    traceId: requestTraceId,
+    interactions: result.interactions.length,
+    approvalStatus: result.approvalGate.status
+  });
+
+  const enriched = await enrichAnalysis(result, requestTraceId);
+
+  writeAgentLog('request.payload.completed', {
+    traceId: requestTraceId,
+    analysisSource: enriched.analysis?.source,
+    analysisModel: enriched.analysis?.model,
+    fallback: enriched.analysis?.fallback === true,
+    elapsedMs: Date.now() - startedAt
+  });
+
   sendJson(res, 200, enriched);
 }
 
@@ -331,7 +458,7 @@ function isCveId(value: unknown): value is string {
   return /^CVE-\d{4}-\d{4,}$/i.test(value.trim());
 }
 
-function validateCveIntake(body: unknown): CveIntakeRequest {
+function validateCveIntake(body: unknown, requestTraceId: string): CveIntakeRequest {
   if (typeof body !== 'object' || body === null) {
     throw new HttpError(400, 'INVALID_REQUEST', 'Request body must be a JSON object');
   }
@@ -358,27 +485,52 @@ function validateCveIntake(body: unknown): CveIntakeRequest {
     cveId: payload.cveId.trim().toUpperCase(),
     pocSummary: payload.pocSummary.trim(),
     targetAsset: payload.targetAsset as string | undefined,
-    decision: payload.decision as ApprovalDecision | undefined
+    decision: payload.decision as ApprovalDecision | undefined,
+    traceId: requestTraceId
   };
 }
 
 async function handleCveIntake(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const requestTraceId = createRequestTraceId();
+  const startedAt = Date.now();
+  writeAgentLog('request.cve.begin', {
+    traceId: requestTraceId,
+    route: '/api/mock/cve/intake'
+  });
+
   const raw = await readBody(req);
   const json = parseJson(raw);
-  const request = validateCveIntake(json);
+  const request = validateCveIntake(json, requestTraceId);
+
+  writeAgentLog('request.cve.validated', {
+    traceId: requestTraceId,
+    cveId: request.cveId,
+    targetAsset: request.targetAsset,
+    pocSummaryChars: request.pocSummary.length
+  });
 
   const scenarioResult = await enrichAnalysis(MockBuilder.build(
     'ACUTE_0DAY_CVE_INTAKE',
     ScenarioMode.POSITIVE,
     request.targetAsset,
     request.decision
-  ));
+  ), requestTraceId);
 
   const severity = scenarioResult.interactions.reduce((max, interaction) => {
     return interaction.risk.score > max ? interaction.risk.score : max;
   }, 0);
 
   const requiresApproval = severity >= 85;
+
+  writeAgentLog('request.cve.completed', {
+    traceId: requestTraceId,
+    severity,
+    requiresApproval,
+    analysisSource: scenarioResult.analysis?.source,
+    analysisModel: scenarioResult.analysis?.model,
+    fallback: scenarioResult.analysis?.fallback === true,
+    elapsedMs: Date.now() - startedAt
+  });
 
   sendJson(res, 200, {
     scenarioResult,
@@ -403,7 +555,7 @@ interface StreamEvent {
   data: Record<string, unknown>;
 }
 
-function parseQueryRequest(url: URL): ScenarioPayloadRequest {
+function parseQueryRequest(url: URL, requestTraceId: string): ScenarioPayloadRequest {
   const scenarioId = url.searchParams.get('scenarioId');
   const mode = url.searchParams.get('mode');
   const targetAsset = url.searchParams.get('targetAsset');
@@ -414,7 +566,7 @@ function parseQueryRequest(url: URL): ScenarioPayloadRequest {
     mode,
     targetAsset: targetAsset ?? undefined,
     decision: decision ?? undefined
-  });
+  }, requestTraceId);
 }
 
 function createStreamEvent(
@@ -493,11 +645,35 @@ function writeStreamEvent(res: ServerResponse, event: StreamEvent): void {
 }
 
 async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const request = parseQueryRequest(url);
+  const requestTraceId = createRequestTraceId();
+  const startedAt = Date.now();
+  writeAgentLog('request.stream.begin', {
+    traceId: requestTraceId,
+    route: '/api/mock/scenario/stream'
+  });
+
+  const request = parseQueryRequest(url, requestTraceId);
+
+  writeAgentLog('request.stream.validated', {
+    traceId: requestTraceId,
+    scenarioId: request.scenarioId,
+    mode: request.mode,
+    targetAsset: request.targetAsset
+  });
+
   const result = await enrichAnalysis(
-    MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision)
+    MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision),
+    requestTraceId
   );
   const events = buildStreamEvents(request, result);
+
+  writeAgentLog('request.stream.events.ready', {
+    traceId: requestTraceId,
+    events: events.length,
+    analysisSource: result.analysis?.source,
+    analysisModel: result.analysis?.model,
+    fallback: result.analysis?.fallback === true
+  });
 
   res.statusCode = 200;
   res.setHeader('content-type', 'text/event-stream; charset=utf-8');
@@ -514,6 +690,12 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     if (timer !== undefined) {
       clearTimeout(timer);
     }
+
+    writeAgentLog('request.stream.closed', {
+      traceId: requestTraceId,
+      sentEvents: eventIndex,
+      elapsedMs: Date.now() - startedAt
+    });
   });
 
   const sendNext = (): void => {
@@ -523,7 +705,20 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
 
     if (eventIndex >= events.length) {
       res.end();
+      writeAgentLog('request.stream.completed', {
+        traceId: requestTraceId,
+        sentEvents: eventIndex,
+        elapsedMs: Date.now() - startedAt
+      });
       return;
+    }
+
+    if (eventIndex === 0 || eventIndex === events.length - 1) {
+      writeAgentLog('request.stream.event', {
+        traceId: requestTraceId,
+        eventIndex,
+        eventType: events[eventIndex]?.type
+      });
     }
 
     writeStreamEvent(res, events[eventIndex]);
@@ -543,6 +738,10 @@ function handleNotFound(res: ServerResponse): void {
 }
 
 function handleError(res: ServerResponse, error: unknown): void {
+  writeAgentLog('request.error', {
+    code: error instanceof HttpError ? error.code : 'INTERNAL_ERROR',
+    message: error instanceof Error ? error.message : 'Unexpected server error'
+  });
   if (error instanceof HttpError) {
     const payload: ErrorResponse = {
       code: error.code,
@@ -569,12 +768,19 @@ export function startMockServer(options: MockServerOptions = {}): Server {
   const port = options.port ?? 3000;
 
   const server = createServer(async (req, res) => {
+    const method = req.method ?? 'GET';
+    const route = req.url ?? '/';
+    writeAgentLog('request.incoming', {
+      method,
+      route
+    });
+
     try {
-      const method = req.method ?? 'GET';
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      const url = new URL(route, `http://${req.headers.host ?? 'localhost'}`);
 
       if (method === 'GET' && url.pathname === '/healthz') {
         sendJson(res, 200, { status: 'ok' });
+        writeAgentLog('request.healthz.completed', { statusCode: 200 });
         return;
       }
 

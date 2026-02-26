@@ -30,6 +30,8 @@ npm run dev:ai
 
 > `npm run dev` / `npm run dev:ai` will load `.env` automatically and enforce fixed frontend port (`VITE_DEV_PORT`, default `5173`).
 
+> Validate AI credentials / base URL before startup: `npm run check:ai`
+
 ### Option C: backend-only mock start
 ```bash
 npm --prefix backend run start

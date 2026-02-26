@@ -101,7 +101,7 @@ function parsePositiveInteger(raw: string | undefined, fallback: number): number
   return fallback;
 }
 
-const ANALYSIS_TIMEOUT_MS = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 6000);
+const ANALYSIS_TIMEOUT_MS = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 60000);
 
 function resolveAnalysisModelId(): string {
   const raw = process.env.AI_ANALYSIS_MODEL?.trim();

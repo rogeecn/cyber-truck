@@ -60,7 +60,7 @@ npm run dev
 ```bash
 GEMINI_API_KEY=replace-me \
 AI_ANALYSIS_MODEL=gemini-2.5-flash \
-AI_ANALYSIS_TIMEOUT_MS=6000 \
+AI_ANALYSIS_TIMEOUT_MS=60000 \
 npm run dev:ai
 ```
 
@@ -69,7 +69,7 @@ npm run dev:ai
 AI_ANALYSIS_MODEL=compat:gpt-4o-mini \
 AI_COMPAT_BASE_URL=https://api.openai.com/v1 \
 AI_COMPAT_API_KEY=replace-me \
-AI_ANALYSIS_TIMEOUT_MS=6000 \
+AI_ANALYSIS_TIMEOUT_MS=60000 \
 npm run dev:ai
 ```
 

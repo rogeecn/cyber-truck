@@ -36,7 +36,7 @@ function resolveConfiguredModel(): string {
 
 function resolveConfig(): CheckConfig {
   const configuredModel = resolveConfiguredModel();
-  const timeoutMs = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 6000);
+  const timeoutMs = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 60000);
 
   if (configuredModel.startsWith('compat:')) {
     const endpoint = (process.env.AI_COMPAT_BASE_URL ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/$/, '');

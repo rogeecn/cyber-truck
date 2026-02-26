@@ -41,7 +41,7 @@ npm --prefix backend run start
 ```bash
 GEMINI_API_KEY=replace-me \
 AI_ANALYSIS_MODEL=gemini-2.5-flash \
-AI_ANALYSIS_TIMEOUT_MS=6000 \
+AI_ANALYSIS_TIMEOUT_MS=60000 \
 npm --prefix backend run start:ai
 ```
 
@@ -50,7 +50,7 @@ npm --prefix backend run start:ai
 AI_ANALYSIS_MODEL=compat:gpt-4o-mini \
 AI_COMPAT_BASE_URL=https://api.openai.com/v1 \
 AI_COMPAT_API_KEY=replace-me \
-AI_ANALYSIS_TIMEOUT_MS=6000 \
+AI_ANALYSIS_TIMEOUT_MS=60000 \
 npm --prefix backend run start:ai
 ```
 
@@ -59,7 +59,7 @@ Optional env vars:
 - `MOCK_SERVER_PORT` (default `3000`)
 - `AI_ANALYSIS_ENABLED` (`1` or `true` to enable Genkit model attempt)
 - `AI_ANALYSIS_MODEL` (default `gemini-2.5-flash`; use `compat:<model-id>` for OpenAI-compatible endpoints)
-- `AI_ANALYSIS_TIMEOUT_MS` (default `6000`)
+- `AI_ANALYSIS_TIMEOUT_MS` (default `60000`)
 - `GEMINI_API_KEY` (used by Google model path)
 - `AI_COMPAT_BASE_URL` (OpenAI-compatible endpoint base URL)
 - `AI_COMPAT_API_KEY` (OpenAI-compatible API key; falls back to `OPENAI_API_KEY`)
@@ -76,7 +76,7 @@ Custom model-attempt example (Google path, edit `.env`):
 ```dotenv
 GEMINI_API_KEY=replace-me
 AI_ANALYSIS_MODEL=gemini-2.5-flash
-AI_ANALYSIS_TIMEOUT_MS=6000
+AI_ANALYSIS_TIMEOUT_MS=60000
 ```
 
 Custom model-attempt example (OpenAI-compatible path, edit `.env`):
@@ -84,7 +84,7 @@ Custom model-attempt example (OpenAI-compatible path, edit `.env`):
 AI_ANALYSIS_MODEL=compat:gpt-4o-mini
 AI_COMPAT_BASE_URL=https://api.openai.com/v1
 AI_COMPAT_API_KEY=replace-me
-AI_ANALYSIS_TIMEOUT_MS=6000
+AI_ANALYSIS_TIMEOUT_MS=60000
 ```
 
 ---

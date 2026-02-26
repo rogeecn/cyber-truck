@@ -52,7 +52,7 @@ const server = startMockServer({
 - `AI_ANALYSIS_MODEL` (default: `gemini-2.5-flash`)
   - Google path: direct model id (e.g. `gemini-2.5-flash`)
   - OpenAI-compatible path: prefix `compat:` (e.g. `compat:gpt-4o-mini`)
-- `AI_ANALYSIS_TIMEOUT_MS` (default: `6000`)
+- `AI_ANALYSIS_TIMEOUT_MS` (default: `60000`)
 - Google credentials:
   - `GEMINI_API_KEY` (required for Google GenAI model path)
 - OpenAI-compatible credentials:

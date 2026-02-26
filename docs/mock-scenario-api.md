@@ -144,7 +144,7 @@ AI_ANALYSIS_MODEL=gemini-2.5-flash
 # OpenAI-compatible path: prefix with compat:
 # AI_ANALYSIS_MODEL=compat:gpt-4o-mini
 
-AI_ANALYSIS_TIMEOUT_MS=6000
+AI_ANALYSIS_TIMEOUT_MS=60000
 
 # Google path credentials
 GEMINI_API_KEY=<your-key>

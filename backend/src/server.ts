@@ -1,5 +1,6 @@
 import { MockBuilder, ScenarioResult } from './builder/mock-builder';
 import { getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
+import { CaseRunEvent, runScenarioCase } from './runtime/case-run';
 import { ApprovalDecision, ScenarioAnalysis, ScenarioId, ScenarioMode } from './types/unified-contract';
 
 declare function require(moduleName: string): unknown;
@@ -424,17 +425,32 @@ async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse):
     targetAsset: request.targetAsset
   });
 
-  const result = MockBuilder.build(
-    request.scenarioId,
-    request.mode,
-    request.targetAsset,
-    request.decision
-  );
+  const caseRun = runScenarioCase({
+    scenarioId: request.scenarioId,
+    mode: request.mode,
+    targetAsset: request.targetAsset,
+    decision: request.decision
+  }, requestTraceId);
+  const result = caseRun.result;
 
-  writeAgentLog('request.payload.mock.ready', {
+  writeAgentLog('request.payload.case.ready', {
     traceId: requestTraceId,
     interactions: result.interactions.length,
-    approvalStatus: result.approvalGate.status
+    approvalStatus: result.approvalGate.status,
+    dynamicEvents: caseRun.events.length,
+    dynamicPath: caseRun.events.length > 0
+  });
+
+  caseRun.events.forEach((event, index) => {
+    writeAgentLog('case.run.event', {
+      traceId: requestTraceId,
+      index,
+      eventStage: event.stage,
+      agentId: event.agentId,
+      spanId: event.spanId,
+      parentSpanId: event.parentSpanId,
+      payload: event.payload
+    });
   });
 
   const enriched = await enrichAnalysis(result, requestTraceId);
@@ -444,7 +460,8 @@ async function handleScenarioPayload(req: IncomingMessage, res: ServerResponse):
     analysisSource: enriched.analysis?.source,
     analysisModel: enriched.analysis?.model,
     fallback: enriched.analysis?.fallback === true,
-    elapsedMs: Date.now() - startedAt
+    elapsedMs: Date.now() - startedAt,
+    dynamicPath: caseRun.events.length > 0
   });
 
   sendJson(res, 200, enriched);
@@ -638,6 +655,86 @@ function buildStreamEvents(
   return events;
 }
 
+function mapCaseRunEventToStreamType(stage: CaseRunEvent['stage']): StreamEventType {
+  if (stage === 'tool.call.started' || stage === 'agent.started' || stage === 'action.proposed') {
+    return 'action';
+  }
+
+  if (stage === 'evidence.added') {
+    return 'evidence';
+  }
+
+  if (stage === 'run.started' || stage === 'tool.selection') {
+    return 'thought';
+  }
+
+  if (stage === 'approval.pending' || stage === 'approval.decided') {
+    return 'progress';
+  }
+
+  return 'progress';
+}
+
+function mergeCaseRunEventsIntoStream(baseEvents: StreamEvent[], caseRunEvents: CaseRunEvent[]): StreamEvent[] {
+  if (caseRunEvents.length === 0) {
+    return baseEvents;
+  }
+
+  const finalComplete = baseEvents[baseEvents.length - 1];
+  const prefix = finalComplete?.type === 'complete' ? baseEvents.slice(0, -1) : [...baseEvents];
+  const traceId = finalComplete?.traceId ?? baseEvents[0]?.traceId ?? `trace-${Date.now().toString(16)}`;
+  let nextIndex = prefix.length;
+  const totalDynamic = caseRunEvents.length;
+
+  const dynamicEvents = caseRunEvents.map((event, dynamicIndex) => {
+    const type = mapCaseRunEventToStreamType(event.stage);
+    const progressValue = Math.round(((dynamicIndex + 1) / totalDynamic) * 100);
+
+    const data: Record<string, unknown> = {
+      agent: event.agentId,
+      trace: {
+        stage: event.stage,
+        spanId: event.spanId,
+        parentSpanId: event.parentSpanId,
+        traceId: event.traceId
+      },
+      ...event.payload
+    };
+
+    if (type === 'thought' && data.message === undefined) {
+      data.message = `Dynamic planner step: ${event.stage}`;
+    }
+
+    if (type === 'action' && data.message === undefined) {
+      data.message = `Executing dynamic step: ${event.stage}`;
+    }
+
+    if (type === 'progress') {
+      if (data.message === undefined) {
+        data.message = `Dynamic progress: ${event.stage}`;
+      }
+      data.value = typeof data.value === 'number' ? data.value : progressValue;
+    }
+
+    if (type === 'evidence') {
+      data.message = typeof data.message === 'string' ? data.message : 'Dynamic evidence collected';
+      data.visualHint = data.visualHint ?? {
+        renderType: 'LOG_STREAM',
+        animation: 'NONE',
+        description: 'Dynamic evidence event'
+      };
+    }
+
+    const streamEvent = createStreamEvent(traceId, nextIndex, type, data);
+    nextIndex += 1;
+    return streamEvent;
+  });
+
+  return finalComplete?.type === 'complete'
+    ? [...prefix, ...dynamicEvents, createStreamEvent(traceId, nextIndex, 'complete', finalComplete.data)]
+    : [...prefix, ...dynamicEvents];
+}
+
 function writeStreamEvent(res: ServerResponse, event: StreamEvent): void {
   res.write(`id: ${event.id}\n`);
   res.write(`event: ${event.type}\n`);
@@ -661,18 +758,38 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     targetAsset: request.targetAsset
   });
 
-  const result = await enrichAnalysis(
-    MockBuilder.build(request.scenarioId, request.mode, request.targetAsset, request.decision),
-    requestTraceId
-  );
-  const events = buildStreamEvents(request, result);
+  const caseRun = runScenarioCase({
+    scenarioId: request.scenarioId,
+    mode: request.mode,
+    targetAsset: request.targetAsset,
+    decision: request.decision
+  }, requestTraceId);
+
+  caseRun.events.forEach((event, index) => {
+    writeAgentLog('case.run.event', {
+      traceId: requestTraceId,
+      index,
+      eventStage: event.stage,
+      agentId: event.agentId,
+      spanId: event.spanId,
+      parentSpanId: event.parentSpanId,
+      payload: event.payload
+    });
+  });
+
+  const result = await enrichAnalysis(caseRun.result, requestTraceId);
+  const baseEvents = buildStreamEvents(request, result);
+  const events = mergeCaseRunEventsIntoStream(baseEvents, caseRun.events);
 
   writeAgentLog('request.stream.events.ready', {
     traceId: requestTraceId,
     events: events.length,
+    baseEvents: baseEvents.length,
+    dynamicEvents: caseRun.events.length,
     analysisSource: result.analysis?.source,
     analysisModel: result.analysis?.model,
-    fallback: result.analysis?.fallback === true
+    fallback: result.analysis?.fallback === true,
+    dynamicPath: caseRun.events.length > 0
   });
 
   res.statusCode = 200;

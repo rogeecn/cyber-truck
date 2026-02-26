@@ -9,10 +9,8 @@ import {
   ScenarioResult,
   UnifiedInteractionResponse
 } from '../types/unified-contract';
-import { getEDRInteraction } from '../mocks/edr';
-import { getNDRInteraction } from '../mocks/ndr';
-import { getNGFWInteraction } from '../mocks/ngfw';
-import { getSurveyInteraction } from '../mocks/survey';
+import { buildTelemetryInteraction } from '../mocks/source-registry';
+import { getScenarioSourcePlan } from '../runtime/scenario-source-plan';
 
 function summarize(
   mode: ScenarioMode,
@@ -116,6 +114,11 @@ function getApprovalGate(scenarioId: ScenarioId, mode: ScenarioMode, decision?: 
   };
 }
 
+function buildScenarioInteractions(config: MockScenarioConfig): UnifiedInteractionResponse[] {
+  const sourcePlan = getScenarioSourcePlan(config.scenarioId);
+  return sourcePlan.map((sourceId) => buildTelemetryInteraction(sourceId, config));
+}
+
 export class MockBuilder {
   static build(
     scenarioId: ScenarioId,
@@ -129,21 +132,7 @@ export class MockBuilder {
       targetAsset
     };
 
-    let interactions: UnifiedInteractionResponse[];
-
-    if (scenarioId === 'ACUTE_0DAY_BLOCK' || scenarioId === 'ACUTE_0DAY_PENDING_APPROVAL') {
-      interactions = [
-        getNDRInteraction(config),
-        getNGFWInteraction(config),
-        getEDRInteraction(config)
-      ];
-    } else {
-      interactions = [
-        getSurveyInteraction(config),
-        getEDRInteraction(config)
-      ];
-    }
-
+    const interactions = buildScenarioInteractions(config);
     const approvalGate = getApprovalGate(scenarioId, mode, decision);
 
     const gateStateByStatus: Record<ApprovalStatus, UnifiedInteractionResponse['status']['state']> = {

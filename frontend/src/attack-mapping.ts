@@ -29,14 +29,16 @@ export const tacticDescription: Record<AttackTactic, string> = {
   Impact: 'Indicators imply disruptive or destructive intent on target assets.'
 };
 
-export function mapToAttackTactic(interaction: UnifiedInteractionResponse): AttackTactic {
-  const source = interaction.metadata.source.toUpperCase();
-
+function mapSourceToTactic(source: string): AttackTactic | null {
   if (source.includes('SURVEY')) {
     return 'Reconnaissance';
   }
 
-  if (source.includes('NDR')) {
+  if (source.includes('THREAT_INTEL')) {
+    return 'Impact';
+  }
+
+  if (source.includes('NDR') || source.includes('DNS')) {
     return 'Command and Control';
   }
 
@@ -44,8 +46,22 @@ export function mapToAttackTactic(interaction: UnifiedInteractionResponse): Atta
     return 'Initial Access';
   }
 
+  if (source.includes('IAM')) {
+    return 'Privilege Escalation';
+  }
+
   if (source.includes('EDR')) {
     return 'Execution';
+  }
+
+  return null;
+}
+
+export function mapToAttackTactic(interaction: UnifiedInteractionResponse): AttackTactic {
+  const source = interaction.metadata.source.toUpperCase();
+  const mapped = mapSourceToTactic(source);
+  if (mapped !== null) {
+    return mapped;
   }
 
   if (interaction.risk.level === 'CRITICAL') {

@@ -1,8 +1,6 @@
 import { MockBuilder } from '../builder/mock-builder';
-import { getEDRInteraction } from '../mocks/edr';
-import { getNDRInteraction } from '../mocks/ndr';
-import { getNGFWInteraction } from '../mocks/ngfw';
-import { getSurveyInteraction } from '../mocks/survey';
+import { buildTelemetryInteraction, TelemetrySourceId } from '../mocks/source-registry';
+import { appendUniqueSources, getScenarioSourcePlan } from './scenario-source-plan';
 import {
   ApprovalDecision,
   MockScenarioConfig,
@@ -60,6 +58,12 @@ interface ToolCallOutcome {
   latencyMs: number;
 }
 
+interface PlannedToolCall {
+  tool: TelemetrySourceId;
+  query: ToolQuery;
+  reason: string;
+}
+
 interface EventRecorder {
   push(event: CaseRunEvent): void;
 }
@@ -110,7 +114,7 @@ function withQueryParams(
 }
 
 function collectTool(
-  toolName: 'NDR' | 'EDR' | 'NGFW' | 'SURVEY',
+  toolName: TelemetrySourceId,
   config: MockScenarioConfig,
   query: ToolQuery,
   traceId: string,
@@ -132,14 +136,7 @@ function collectTool(
     }
   });
 
-  const baseInteraction = toolName === 'NDR'
-    ? getNDRInteraction(config)
-    : toolName === 'EDR'
-      ? getEDRInteraction(config)
-      : toolName === 'NGFW'
-        ? getNGFWInteraction(config)
-        : getSurveyInteraction(config);
-
+  const baseInteraction = buildTelemetryInteraction(toolName, config);
   const interaction = withQueryParams(baseInteraction, query, agentId, taskId);
   const latencyMs = pseudoLatency(`${traceId}:${toolName}:${query.reason}`);
 
@@ -183,348 +180,110 @@ function maxRisk(interactions: UnifiedInteractionResponse[]): number {
   return interactions.reduce((max, item) => (item.risk.score > max ? item.risk.score : max), 0);
 }
 
-function chooseSecondTool(
-  scenarioId: ScenarioId,
-  ndr: UnifiedInteractionResponse,
-  mode: ScenarioMode
-): { tool: 'EDR' | 'SURVEY'; query: ToolQuery; reason: string } {
-  if (
-    (scenarioId === 'ACUTE_0DAY_BLOCK' || scenarioId === 'ACUTE_0DAY_PENDING_APPROVAL')
-    && mode === ScenarioMode.POSITIVE
-    && ndr.risk.score >= 90
-  ) {
+function buildPlannedCall(sourceId: TelemetrySourceId, scenarioId: ScenarioId, mode: ScenarioMode): PlannedToolCall {
+  if (sourceId === 'NDR') {
     return {
-      tool: 'EDR',
-      reason: 'NDR high-confidence exfil signal requires host/process pivot',
+      tool: sourceId,
+      reason: 'Start with network telemetry to detect ingress/egress anomalies quickly',
       query: {
         timeWindow: '15m',
-        limit: 20,
+        limit: 50,
+        pivot: 'asset',
+        reason: 'Narrow-window network telemetry baseline check'
+      }
+    };
+  }
+
+  if (sourceId === 'EDR') {
+    return {
+      tool: sourceId,
+      reason: 'Correlate host runtime behavior with network/policy evidence',
+      query: {
+        timeWindow: '15m',
+        limit: 25,
         pivot: 'process',
-        reason: 'Pivot from network IOC to host process lineage'
+        reason: 'Host process lineage validation'
+      }
+    };
+  }
+
+  if (sourceId === 'NGFW') {
+    return {
+      tool: sourceId,
+      reason: 'Validate perimeter policy exposure and enforcement state',
+      query: {
+        timeWindow: '1h',
+        limit: 30,
+        pivot: 'policy',
+        reason: 'Perimeter policy and rule-hit inspection'
+      }
+    };
+  }
+
+  if (sourceId === 'SURVEY') {
+    return {
+      tool: sourceId,
+      reason: 'Assess exploitability baseline and vulnerability posture',
+      query: {
+        timeWindow: '1h',
+        limit: 20,
+        pivot: 'asset',
+        reason: 'Vulnerability and exposure baseline collection'
+      }
+    };
+  }
+
+  if (sourceId === 'DNS') {
+    return {
+      tool: sourceId,
+      reason: 'Add DNS beaconing and domain anomaly correlation signal',
+      query: {
+        timeWindow: '15m',
+        limit: 40,
+        pivot: 'asset',
+        reason: 'Correlate suspicious DNS patterns with attack chain'
+      }
+    };
+  }
+
+  if (sourceId === 'IAM') {
+    return {
+      tool: sourceId,
+      reason: 'Inspect identity behavior and privilege misuse indicators',
+      query: {
+        timeWindow: '1h',
+        limit: 20,
+        pivot: 'asset',
+        reason: 'Identity privilege and policy drift check'
       }
     };
   }
 
   return {
-    tool: 'SURVEY',
-    reason: 'NDR signal weak or absent; widen context with exposure/vulnerability posture',
+    tool: sourceId,
+    reason: 'Correlate observed indicators with external threat intelligence context',
     query: {
       timeWindow: '1h',
-      limit: 10,
+      limit: 15,
       pivot: 'asset',
-      reason: 'Check asset exposure and exploitability before host pivot'
+      reason: 'Threat-intel confidence amplification and campaign mapping'
     }
   };
 }
 
-function buildAcuteScenarioInteractions(
-  request: Required<Pick<ScenarioRunRequest, 'scenarioId' | 'mode' | 'targetAsset'>> & Pick<ScenarioRunRequest, 'decision'>,
-  traceId: string,
-  recorder: EventRecorder,
-  orchestratorSpan: string,
-  taskId: string
-): UnifiedInteractionResponse[] {
-  const config: MockScenarioConfig = {
-    scenarioId: request.scenarioId,
-    mode: request.mode,
-    targetAsset: request.targetAsset
-  };
+function planDynamicToolSequence(
+  scenarioId: ScenarioId,
+  mode: ScenarioMode,
+  dynamicBaseSources: TelemetrySourceId[]
+): PlannedToolCall[] {
+  const basePlan = getScenarioSourcePlan(scenarioId);
+  const mergedSources = appendUniqueSources(basePlan, dynamicBaseSources);
 
-  const triageSpan = makeSpanId(`${traceId}:triage`);
-  recorder.push({
-    stage: 'agent.started',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      hypothesis: request.mode === ScenarioMode.POSITIVE
-        ? 'Potential active exploitation on target asset'
-        : 'Likely benign validation path'
-    }
-  });
+  const prioritized = mode === ScenarioMode.POSITIVE
+    ? mergedSources
+    : mergedSources.filter((sourceId) => sourceId !== 'THREAT_INTEL');
 
-  const ndrQuery: ToolQuery = {
-    timeWindow: '15m',
-    limit: 50,
-    pivot: 'asset',
-    reason: 'Start with narrow-window network telemetry to confirm suspicious ingress/egress'
-  };
-
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: 'NDR',
-      query: ndrQuery,
-      reason: 'Network telemetry provides fastest confirmation for acute 0day containment cases'
-    }
-  });
-
-  const ndrOutcome = collectTool('NDR', config, ndrQuery, traceId, 'triage-agent', triageSpan, recorder, taskId);
-
-  recorder.push({
-    stage: 'agent.completed',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedNextPivot: ndrOutcome.interaction.risk.score >= 90 ? 'EDR' : 'SURVEY',
-      ndrRisk: ndrOutcome.interaction.risk.score
-    }
-  });
-
-  const collectorSpan = makeSpanId(`${traceId}:collector`);
-  recorder.push({
-    stage: 'agent.started',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      evidenceGap: 'Need host or exposure corroboration to validate exploitability and blast radius'
-    }
-  });
-
-  const secondDecision = chooseSecondTool(request.scenarioId, ndrOutcome.interaction, request.mode);
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: secondDecision.tool,
-      query: secondDecision.query,
-      reason: secondDecision.reason
-    }
-  });
-
-  const secondOutcome = collectTool(
-    secondDecision.tool,
-    config,
-    secondDecision.query,
-    traceId,
-    'evidence-collector-agent',
-    collectorSpan,
-    recorder,
-    taskId
-  );
-
-  const thirdTool: 'NGFW' | 'EDR' = secondDecision.tool === 'EDR' ? 'NGFW' : 'EDR';
-  const thirdQuery: ToolQuery = thirdTool === 'NGFW'
-    ? {
-        timeWindow: '15m',
-        limit: 30,
-        pivot: 'policy',
-        reason: 'Validate perimeter control exposure after host compromise signal'
-      }
-    : {
-        timeWindow: '15m',
-        limit: 20,
-        pivot: 'process',
-        reason: 'Host pivot to corroborate vulnerability/exposure findings'
-      };
-
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: thirdTool,
-      query: thirdQuery,
-      reason: thirdTool === 'NGFW'
-        ? 'Need perimeter policy context before action recommendation'
-        : 'Need host execution proof before action recommendation'
-    }
-  });
-
-  const thirdOutcome = collectTool(thirdTool, config, thirdQuery, traceId, 'evidence-collector-agent', collectorSpan, recorder, taskId);
-
-  const interactions = [ndrOutcome.interaction, secondOutcome.interaction, thirdOutcome.interaction];
-  recorder.push({
-    stage: 'agent.completed',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      collectedSources: interactions.map((item) => item.metadata.source),
-      totalEvidenceItems: interactions.length,
-      maxRisk: maxRisk(interactions)
-    }
-  });
-
-  return interactions;
-}
-
-function buildSystemVulnCheckInteractions(
-  request: Required<Pick<ScenarioRunRequest, 'scenarioId' | 'mode' | 'targetAsset'>> & Pick<ScenarioRunRequest, 'decision'>,
-  traceId: string,
-  recorder: EventRecorder,
-  orchestratorSpan: string,
-  taskId: string
-): UnifiedInteractionResponse[] {
-  const config: MockScenarioConfig = {
-    scenarioId: request.scenarioId,
-    mode: request.mode,
-    targetAsset: request.targetAsset
-  };
-
-  const triageSpan = makeSpanId(`${traceId}:triage-vuln`);
-  recorder.push({
-    stage: 'agent.started',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      hypothesis: request.mode === ScenarioMode.POSITIVE
-        ? 'Potential exploitable vulnerability requires host validation before recommendation'
-        : 'Likely low-risk vulnerability posture'
-    }
-  });
-
-  const surveyQuery: ToolQuery = {
-    timeWindow: '1h',
-    limit: 25,
-    pivot: 'asset',
-    reason: 'Start from vulnerability mapping to confirm exploitability baseline'
-  };
-
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: 'SURVEY',
-      query: surveyQuery,
-      reason: 'Survey provides direct CVE exploitability and exposure posture'
-    }
-  });
-
-  const surveyOutcome = collectTool('SURVEY', config, surveyQuery, traceId, 'triage-agent', triageSpan, recorder, taskId);
-
-  recorder.push({
-    stage: 'agent.completed',
-    traceId,
-    agentId: 'triage-agent',
-    spanId: triageSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedNextPivot: surveyOutcome.interaction.risk.score >= 85 ? 'EDR' : 'NGFW',
-      surveyRisk: surveyOutcome.interaction.risk.score
-    }
-  });
-
-  const collectorSpan = makeSpanId(`${traceId}:collector-vuln`);
-  recorder.push({
-    stage: 'agent.started',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      evidenceGap: 'Need host/runtime impact and policy exposure context for final recommendation'
-    }
-  });
-
-  const secondTool: 'EDR' | 'NGFW' = surveyOutcome.interaction.risk.score >= 85 ? 'EDR' : 'NGFW';
-  const secondQuery: ToolQuery = secondTool === 'EDR'
-    ? {
-        timeWindow: '15m',
-        limit: 20,
-        pivot: 'process',
-        reason: 'Validate whether vulnerable service is actively abused on host runtime'
-      }
-    : {
-        timeWindow: '1h',
-        limit: 30,
-        pivot: 'policy',
-        reason: 'Assess whether firewall policy widens vulnerability blast radius'
-      };
-
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: secondTool,
-      query: secondQuery,
-      reason: secondTool === 'EDR'
-        ? 'High vulnerability risk requires host exploitation proof'
-        : 'Lower vulnerability risk still needs policy exposure check'
-    }
-  });
-
-  const secondOutcome = collectTool(
-    secondTool,
-    config,
-    secondQuery,
-    traceId,
-    'evidence-collector-agent',
-    collectorSpan,
-    recorder,
-    taskId
-  );
-
-  const thirdTool: 'NGFW' | 'EDR' = secondTool === 'EDR' ? 'NGFW' : 'EDR';
-  const thirdQuery: ToolQuery = thirdTool === 'NGFW'
-    ? {
-        timeWindow: '1h',
-        limit: 30,
-        pivot: 'policy',
-        reason: 'Complete blast-radius check from firewall policy perspective'
-      }
-    : {
-        timeWindow: '15m',
-        limit: 20,
-        pivot: 'process',
-        reason: 'Validate host impact after policy exposure signal'
-      };
-
-  recorder.push({
-    stage: 'tool.selection',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      selectedTool: thirdTool,
-      query: thirdQuery,
-      reason: thirdTool === 'NGFW'
-        ? 'Need final perimeter policy context before recommendation'
-        : 'Need host-level corroboration before recommendation'
-    }
-  });
-
-  const thirdOutcome = collectTool(thirdTool, config, thirdQuery, traceId, 'evidence-collector-agent', collectorSpan, recorder, taskId);
-
-  const interactions = [surveyOutcome.interaction, secondOutcome.interaction, thirdOutcome.interaction];
-  recorder.push({
-    stage: 'agent.completed',
-    traceId,
-    agentId: 'evidence-collector-agent',
-    spanId: collectorSpan,
-    parentSpanId: orchestratorSpan,
-    payload: {
-      collectedSources: interactions.map((item) => item.metadata.source),
-      totalEvidenceItems: interactions.length,
-      maxRisk: maxRisk(interactions)
-    }
-  });
-
-  return interactions;
+  return prioritized.map((sourceId) => buildPlannedCall(sourceId, scenarioId, mode));
 }
 
 function buildDynamicInteractions(
@@ -547,11 +306,96 @@ function buildDynamicInteractions(
     }
   });
 
-  if (request.scenarioId === 'SYSTEM_VULN_CHECK') {
-    return buildSystemVulnCheckInteractions(request, traceId, recorder, orchestratorSpan, taskId);
+  const config: MockScenarioConfig = {
+    scenarioId: request.scenarioId,
+    mode: request.mode,
+    targetAsset: request.targetAsset
+  };
+
+  const triageSpan = makeSpanId(`${traceId}:triage`);
+  recorder.push({
+    stage: 'agent.started',
+    traceId,
+    agentId: 'triage-agent',
+    spanId: triageSpan,
+    parentSpanId: orchestratorSpan,
+    payload: {
+      hypothesis: request.mode === ScenarioMode.POSITIVE
+        ? 'Potential active exploitation path with multi-source corroboration'
+        : 'Likely benign path that still requires multi-dimensional validation'
+    }
+  });
+
+  const plannedCalls = planDynamicToolSequence(request.scenarioId, request.mode, ['DNS', 'IAM', 'THREAT_INTEL']);
+
+  recorder.push({
+    stage: 'agent.completed',
+    traceId,
+    agentId: 'triage-agent',
+    spanId: triageSpan,
+    parentSpanId: orchestratorSpan,
+    payload: {
+      selectedNextPivot: plannedCalls[0]?.tool ?? 'N/A',
+      plannedSources: plannedCalls.map((item) => item.tool)
+    }
+  });
+
+  const collectorSpan = makeSpanId(`${traceId}:collector`);
+  recorder.push({
+    stage: 'agent.started',
+    traceId,
+    agentId: 'evidence-collector-agent',
+    spanId: collectorSpan,
+    parentSpanId: orchestratorSpan,
+    payload: {
+      evidenceGap: 'Need cross-domain corroboration across network, host, policy, identity, DNS, and intel signals'
+    }
+  });
+
+  const interactions: UnifiedInteractionResponse[] = [];
+
+  for (const plannedCall of plannedCalls) {
+    recorder.push({
+      stage: 'tool.selection',
+      traceId,
+      agentId: 'evidence-collector-agent',
+      spanId: collectorSpan,
+      parentSpanId: orchestratorSpan,
+      payload: {
+        selectedTool: plannedCall.tool,
+        query: plannedCall.query,
+        reason: plannedCall.reason
+      }
+    });
+
+    const outcome = collectTool(
+      plannedCall.tool,
+      config,
+      plannedCall.query,
+      traceId,
+      'evidence-collector-agent',
+      collectorSpan,
+      recorder,
+      taskId
+    );
+
+    interactions.push(outcome.interaction);
   }
 
-  return buildAcuteScenarioInteractions(request, traceId, recorder, orchestratorSpan, taskId);
+  recorder.push({
+    stage: 'agent.completed',
+    traceId,
+    agentId: 'evidence-collector-agent',
+    spanId: collectorSpan,
+    parentSpanId: orchestratorSpan,
+    payload: {
+      collectedSources: interactions.map((item) => item.metadata.source),
+      totalEvidenceItems: interactions.length,
+      maxRisk: maxRisk(interactions)
+    }
+  });
+
+  return interactions;
 }
 
 function maybeBuildDynamicResult(request: ScenarioRunRequest, traceId: string, recorder: EventRecorder): ScenarioResult | null {
@@ -559,6 +403,7 @@ function maybeBuildDynamicResult(request: ScenarioRunRequest, traceId: string, r
     request.scenarioId !== 'ACUTE_0DAY_BLOCK'
     && request.scenarioId !== 'ACUTE_0DAY_PENDING_APPROVAL'
     && request.scenarioId !== 'SYSTEM_VULN_CHECK'
+    && request.scenarioId !== 'ACUTE_0DAY_CVE_INTAKE'
   ) {
     return null;
   }
@@ -593,12 +438,12 @@ function maybeBuildDynamicResult(request: ScenarioRunRequest, traceId: string, r
       maxRisk: maxRiskScore,
       confidence: Math.round((dynamicInteractions.reduce((sum, item) => sum + item.risk.confidence, 0) / dynamicInteractions.length) * 10) / 10,
       rationale: request.scenarioId === 'SYSTEM_VULN_CHECK'
-        ? 'Combined vulnerability, host runtime, and perimeter evidence after dynamic pivots'
-        : 'Combined network/host/perimeter evidence after dynamic pivots'
+        ? 'Combined vulnerability, host runtime, policy, identity, DNS, and intel evidence after dynamic pivots'
+        : 'Combined network, host, perimeter, identity, DNS, and intel evidence after dynamic pivots'
     }
   });
 
-  if (request.scenarioId === 'ACUTE_0DAY_PENDING_APPROVAL') {
+  if (request.scenarioId === 'ACUTE_0DAY_PENDING_APPROVAL' || request.scenarioId === 'ACUTE_0DAY_CVE_INTAKE') {
     if (result.approvalGate.status === 'PENDING') {
       recorder.push({
         stage: 'approval.pending',

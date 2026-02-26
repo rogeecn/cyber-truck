@@ -50,8 +50,14 @@ const server = startMockServer({
   - `1` / `true` => attempt Genkit model analysis
   - other values => mock analysis only
 - `AI_ANALYSIS_MODEL` (default: `gemini-2.5-flash`)
+  - Google path: direct model id (e.g. `gemini-2.5-flash`)
+  - OpenAI-compatible path: prefix `compat:` (e.g. `compat:gpt-4o-mini`)
 - `AI_ANALYSIS_TIMEOUT_MS` (default: `6000`)
-- `GEMINI_API_KEY` (required for Google GenAI model path)
+- Google credentials:
+  - `GEMINI_API_KEY` (required for Google GenAI model path)
+- OpenAI-compatible credentials:
+  - `AI_COMPAT_BASE_URL` (required for non-default compatible endpoint)
+  - `AI_COMPAT_API_KEY` (preferred; fallback to `OPENAI_API_KEY`)
 
 Behavior contract:
 - API always returns `ScenarioResult` even when model path fails.

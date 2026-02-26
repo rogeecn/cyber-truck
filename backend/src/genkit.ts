@@ -11,9 +11,36 @@ interface GenkitRuntime {
   generate(options: unknown): Promise<GenkitGenerateResult>;
 }
 
+interface GenkitModule {
+  genkit(options: unknown): GenkitRuntime;
+}
+
 interface GoogleAIFactory {
   (options?: { apiKey?: string }): unknown;
   model(modelName: string): unknown;
+}
+
+interface GoogleGenkitModule {
+  googleAI: GoogleAIFactory;
+}
+
+interface CompatOAIPluginFactory {
+  (options: {
+    name: string;
+    apiKey?: string | false;
+    baseURL?: string;
+  }): unknown;
+}
+
+interface CompatOAIModule {
+  default?: CompatOAIPluginFactory;
+  openAICompatible?: CompatOAIPluginFactory;
+}
+
+interface ParsedAnalysisModel {
+  rawModelId: string;
+  provider: 'google' | 'compat';
+  providerModelId: string;
 }
 
 export interface GenkitHandle {
@@ -23,30 +50,100 @@ export interface GenkitHandle {
 
 let cachedHandle: GenkitHandle | null | undefined;
 
-function loadGenkitHandle(): GenkitHandle | null {
-  try {
-    const genkitModule = require('genkit') as {
-      genkit: (options: unknown) => GenkitRuntime;
-    };
+function getConfiguredModelId(): string {
+  const raw = process.env.AI_ANALYSIS_MODEL?.trim();
+  return raw && raw.length > 0 ? raw : 'gemini-2.5-flash';
+}
 
-    const googleModule = require('@genkit-ai/google-genai') as {
-      googleAI: GoogleAIFactory;
-    };
+function parseAnalysisModel(): ParsedAnalysisModel {
+  const rawModelId = getConfiguredModelId();
 
-    const modelName = process.env.AI_ANALYSIS_MODEL ?? 'gemini-2.5-flash';
-
-    const ai = genkitModule.genkit({
-      plugins: [
-        googleModule.googleAI({
-          apiKey: process.env.GEMINI_API_KEY
-        })
-      ]
-    });
+  if (rawModelId.startsWith('compat:')) {
+    const providerModelId = rawModelId.slice('compat:'.length).trim();
+    if (providerModelId.length === 0) {
+      throw new Error('AI_ANALYSIS_MODEL with compat: prefix must include a model name');
+    }
 
     return {
-      generate: ai.generate.bind(ai),
-      model: googleModule.googleAI.model(modelName)
+      rawModelId,
+      provider: 'compat',
+      providerModelId
     };
+  }
+
+  return {
+    rawModelId,
+    provider: 'google',
+    providerModelId: rawModelId
+  };
+}
+
+function getCompatPluginFactory(): CompatOAIPluginFactory {
+  const compatModule = require('@genkit-ai/compat-oai') as CompatOAIModule;
+  const factory = compatModule.default ?? compatModule.openAICompatible;
+
+  if (factory === undefined) {
+    throw new Error('@genkit-ai/compat-oai plugin factory not found');
+  }
+
+  return factory;
+}
+
+function buildCompatHandle(genkitModule: GenkitModule, model: ParsedAnalysisModel): GenkitHandle {
+  const openAICompatible = getCompatPluginFactory();
+  const compatApiKey = process.env.AI_COMPAT_API_KEY ?? process.env.OPENAI_API_KEY;
+  const compatBaseURL = process.env.AI_COMPAT_BASE_URL ?? process.env.OPENAI_BASE_URL;
+
+  const pluginOptions: {
+    name: string;
+    apiKey?: string | false;
+    baseURL?: string;
+  } = {
+    name: 'compat',
+    apiKey: compatApiKey && compatApiKey.trim().length > 0 ? compatApiKey : false
+  };
+
+  if (compatBaseURL !== undefined && compatBaseURL.trim().length > 0) {
+    pluginOptions.baseURL = compatBaseURL.trim();
+  }
+
+  const ai = genkitModule.genkit({
+    plugins: [openAICompatible(pluginOptions)]
+  });
+
+  return {
+    generate: ai.generate.bind(ai),
+    model: `compat/${model.providerModelId}`
+  };
+}
+
+function buildGoogleHandle(genkitModule: GenkitModule, model: ParsedAnalysisModel): GenkitHandle {
+  const googleModule = require('@genkit-ai/google-genai') as GoogleGenkitModule;
+
+  const ai = genkitModule.genkit({
+    plugins: [
+      googleModule.googleAI({
+        apiKey: process.env.GEMINI_API_KEY
+      })
+    ]
+  });
+
+  return {
+    generate: ai.generate.bind(ai),
+    model: googleModule.googleAI.model(model.providerModelId)
+  };
+}
+
+function loadGenkitHandle(): GenkitHandle | null {
+  try {
+    const genkitModule = require('genkit') as GenkitModule;
+    const parsedModel = parseAnalysisModel();
+
+    if (parsedModel.provider === 'compat') {
+      return buildCompatHandle(genkitModule, parsedModel);
+    }
+
+    return buildGoogleHandle(genkitModule, parsedModel);
   } catch {
     return null;
   }

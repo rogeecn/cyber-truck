@@ -7,11 +7,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "tsx src/run-mock-server.ts",
-    "start:ai": "AI_ANALYSIS_ENABLED=1 tsx src/run-mock-server.ts",
+    "start": "bash -c 'set -a; [ -f ../.env ] && source ../.env; set +a; tsx src/run-mock-server.ts'",
+    "start:ai": "bash -c 'set -a; [ -f ../.env ] && source ../.env; set +a; AI_ANALYSIS_ENABLED=1 tsx src/run-mock-server.ts'",
     "dev": "tsx watch src/run-mock-server.ts"
   },
   "dependencies": {
+    "@genkit-ai/compat-oai": "1.28.0",
     "@genkit-ai/google-genai": "1.28.0",
     "genkit": "1.28.0"
   },

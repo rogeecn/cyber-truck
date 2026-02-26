@@ -87,7 +87,17 @@ function parsePositiveInteger(raw: string | undefined, fallback: number): number
 }
 
 const ANALYSIS_TIMEOUT_MS = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 6000);
-const DEFAULT_MODEL_ID = process.env.AI_ANALYSIS_MODEL ?? 'gemini-2.5-flash';
+
+function resolveAnalysisModelId(): string {
+  const raw = process.env.AI_ANALYSIS_MODEL?.trim();
+  if (raw && raw.length > 0) {
+    return raw;
+  }
+
+  return 'gemini-2.5-flash';
+}
+
+const RESOLVED_MODEL_ID = resolveAnalysisModelId();
 
 function isAnalysisEnabled(): boolean {
   const raw = process.env.AI_ANALYSIS_ENABLED?.toLowerCase();
@@ -166,7 +176,7 @@ async function generateModelAnalysis(result: ScenarioResult): Promise<ScenarioAn
 
   return {
     source: 'MODEL',
-    model: DEFAULT_MODEL_ID,
+    model: RESOLVED_MODEL_ID,
     text,
     generatedAt: new Date().toISOString(),
     confidence: 0.78
@@ -266,8 +276,8 @@ function validateRequest(body: unknown): ScenarioPayloadRequest {
   return {
     scenarioId: payload.scenarioId,
     mode: payload.mode,
-    targetAsset: payload.targetAsset,
-    decision: payload.decision
+    targetAsset: payload.targetAsset as string | undefined,
+    decision: payload.decision as ApprovalDecision | undefined
   };
 }
 
@@ -347,8 +357,8 @@ function validateCveIntake(body: unknown): CveIntakeRequest {
   return {
     cveId: payload.cveId.trim().toUpperCase(),
     pocSummary: payload.pocSummary.trim(),
-    targetAsset: payload.targetAsset,
-    decision: payload.decision
+    targetAsset: payload.targetAsset as string | undefined,
+    decision: payload.decision as ApprovalDecision | undefined
   };
 }
 

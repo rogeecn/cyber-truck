@@ -56,10 +56,19 @@ npm run setup
 npm run dev
 ```
 
-### Step A2（可选）启用 Genkit 模型分析路径
+### Step A2（可选）启用 Genkit 模型分析路径（Google）
 ```bash
 GEMINI_API_KEY=replace-me \
 AI_ANALYSIS_MODEL=gemini-2.5-flash \
+AI_ANALYSIS_TIMEOUT_MS=6000 \
+npm run dev:ai
+```
+
+### Step A2b（可选）启用 OpenAI-compatible 模型路径（compat 前缀）
+```bash
+AI_ANALYSIS_MODEL=compat:gpt-4o-mini \
+AI_COMPAT_BASE_URL=https://api.openai.com/v1 \
+AI_COMPAT_API_KEY=replace-me \
 AI_ANALYSIS_TIMEOUT_MS=6000 \
 npm run dev:ai
 ```
@@ -205,7 +214,7 @@ curl -s -X POST http://127.0.0.1:5173/api/mock/scenario/payload \
 npm run dev:ai
 ```
 
-> 默认从根目录 `.env` 读取 `GEMINI_API_KEY`、`AI_ANALYSIS_MODEL`、`AI_ANALYSIS_TIMEOUT_MS`。
+> 默认从根目录 `.env` 读取 `AI_ANALYSIS_MODEL`、`AI_ANALYSIS_TIMEOUT_MS` 及对应 provider 凭据：Google 路径使用 `GEMINI_API_KEY`；compat 路径使用 `AI_COMPAT_BASE_URL` + `AI_COMPAT_API_KEY`（可回退到 `OPENAI_API_KEY`）。
 
 ### Step 7.3 执行 payload 并观察分析字段
 ```bash

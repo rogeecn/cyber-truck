@@ -16,7 +16,7 @@ Create root env from template:
 cp .env.example .env
 ```
 
-> Backend-only env template remains available at `backend/.env.example`.
+> Demo convention: use root `.env` as the single configuration source.
 
 ### Option A: one-command full dev (backend + frontend via root .env)
 ```bash
@@ -35,10 +35,19 @@ npm run dev:ai
 npm --prefix backend run start
 ```
 
-### Option D: backend-only model-attempt start
+### Option D: backend-only model-attempt start (Google)
 ```bash
 GEMINI_API_KEY=replace-me \
 AI_ANALYSIS_MODEL=gemini-2.5-flash \
+AI_ANALYSIS_TIMEOUT_MS=6000 \
+npm --prefix backend run start:ai
+```
+
+### Option E: backend-only model-attempt start (OpenAI-compatible)
+```bash
+AI_ANALYSIS_MODEL=compat:gpt-4o-mini \
+AI_COMPAT_BASE_URL=https://api.openai.com/v1 \
+AI_COMPAT_API_KEY=replace-me \
 AI_ANALYSIS_TIMEOUT_MS=6000 \
 npm --prefix backend run start:ai
 ```
@@ -47,9 +56,11 @@ Optional env vars:
 - `MOCK_SERVER_HOST` (default `0.0.0.0`)
 - `MOCK_SERVER_PORT` (default `3000`)
 - `AI_ANALYSIS_ENABLED` (`1` or `true` to enable Genkit model attempt)
-- `AI_ANALYSIS_MODEL` (default `gemini-2.5-flash`)
+- `AI_ANALYSIS_MODEL` (default `gemini-2.5-flash`; use `compat:<model-id>` for OpenAI-compatible endpoints)
 - `AI_ANALYSIS_TIMEOUT_MS` (default `6000`)
-- `GEMINI_API_KEY` (needed only when model attempt is enabled)
+- `GEMINI_API_KEY` (used by Google model path)
+- `AI_COMPAT_BASE_URL` (OpenAI-compatible endpoint base URL)
+- `AI_COMPAT_API_KEY` (OpenAI-compatible API key; falls back to `OPENAI_API_KEY`)
 
 Custom host/port example (edit `.env`):
 ```dotenv
@@ -59,10 +70,18 @@ VITE_DEV_PORT=5173
 VITE_BACKEND_TARGET=http://127.0.0.1:3001
 ```
 
-Custom model-attempt example (edit `.env`):
+Custom model-attempt example (Google path, edit `.env`):
 ```dotenv
 GEMINI_API_KEY=replace-me
 AI_ANALYSIS_MODEL=gemini-2.5-flash
+AI_ANALYSIS_TIMEOUT_MS=6000
+```
+
+Custom model-attempt example (OpenAI-compatible path, edit `.env`):
+```dotenv
+AI_ANALYSIS_MODEL=compat:gpt-4o-mini
+AI_COMPAT_BASE_URL=https://api.openai.com/v1
+AI_COMPAT_API_KEY=replace-me
 AI_ANALYSIS_TIMEOUT_MS=6000
 ```
 

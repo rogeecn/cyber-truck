@@ -138,16 +138,25 @@ interface ScenarioAnalysis {
 AI_ANALYSIS_ENABLED=1
 
 # Optional: model id and timeout (ms)
+# Google path (default): gemini model id
 AI_ANALYSIS_MODEL=gemini-2.5-flash
+
+# OpenAI-compatible path: prefix with compat:
+# AI_ANALYSIS_MODEL=compat:gpt-4o-mini
+
 AI_ANALYSIS_TIMEOUT_MS=6000
 
-# Required by Google GenAI plugin path
+# Google path credentials
 GEMINI_API_KEY=<your-key>
+
+# OpenAI-compatible path credentials
+AI_COMPAT_BASE_URL=https://api.openai.com/v1
+AI_COMPAT_API_KEY=<your-compat-key>
 ```
 
 Notes:
-- This repository currently does not include a backend package manifest with Genkit dependencies.
-- If Genkit packages are not installed, backend degrades gracefully to mock analysis.
+- Backend package manifest includes Genkit dependencies (`genkit`, `@genkit-ai/google-genai`, `@genkit-ai/compat-oai`).
+- If selected model path is unavailable, backend degrades gracefully to mock analysis and sets `analysis.fallback=true`.
 
 ### 6.1 Threat confirmed, auto-block path
 

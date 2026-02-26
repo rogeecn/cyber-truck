@@ -134,6 +134,7 @@ graph TD
 ### 1.7 实时反馈与可解释性
 - [x] 明确必须支持实时状态流（thought/action/progress/evidence）。
 - [x] 定义实时流协议（SSE）与事件 schema。
+- [x] 将 SSE 优化为渐进式输出（先流转 thought/action/progress/evidence，再异步补全 complete），避免首包长时间等待。
 - [x] 定义前端事件渲染映射（后端事件 -> 动效/声效/提示）。
 - [x] 定义研判路径可视化与回放能力（含触发源追踪）。
   - [x] 定义审批三态（pending/approved/rejected）回放节点语义
@@ -165,6 +166,7 @@ graph TD
 - [x] 提供 15 分钟演示脚本与演示前检查清单。
 - [x] 提供演示记录模板（决策/问题/行动项沉淀）。
 - [x] 提供 M4 真实源联调步骤演示文档（runbook 已补充模型分析降级说明）。
+- [x] 补齐子 Agent AI 分析链路（triage/evidence-collector/risk-action）并输出独立请求日志。
 - [ ] 组织一次端到端演示评审并留档。
 
 验证证据（2026-02-12，本地）：
@@ -181,6 +183,8 @@ graph TD
     - full dev（backend+frontend，根 `.env` 自动加载，前端端口固定）：`npm run dev` / `npm run dev:ai`
     - backend only：`npm --prefix backend run start` / `npm --prefix backend run start:ai`
   - `AI_ANALYSIS_ENABLED=1` 模式下，已验证模型不可用时回退：`analysis.fallback=true` + `analysis.errorCode=AI_ANALYSIS_UNAVAILABLE`。
+- 本轮交互优化验证（2026-02-26）：
+  - `/api/mock/scenario/stream` 已调整为渐进式输出：前置事件实时推送，分析阶段持续 `progress` 心跳，最终单独发送 `complete`。
 
 ### 1.10 MVP Agent 执行定义（owner / 接口 / 失败码 / 重试 / 审计）
 

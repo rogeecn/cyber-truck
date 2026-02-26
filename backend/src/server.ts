@@ -1,5 +1,5 @@
 import { MockBuilder } from './builder/mock-builder';
-import { getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
+import { GenkitHandle, getGenkitHandle, getLastGenkitLoadErrorMessage } from './genkit';
 import { CaseRunEvent, runScenarioCase } from './runtime/case-run';
 import {
   ApprovalDecision,
@@ -106,6 +106,14 @@ interface AnalysisContext {
   }>;
 }
 
+type SubAgentId = 'triage-agent' | 'evidence-collector-agent' | 'risk-action-agent';
+
+interface SubAgentAnalysisTarget {
+  agentId: SubAgentId;
+  objective: string;
+  context: Record<string, unknown>;
+}
+
 function parsePositiveInteger(raw: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(raw ?? '', 10);
   if (Number.isFinite(parsed) && parsed > 0) {
@@ -116,6 +124,10 @@ function parsePositiveInteger(raw: string | undefined, fallback: number): number
 }
 
 const ANALYSIS_TIMEOUT_MS = parsePositiveInteger(process.env.AI_ANALYSIS_TIMEOUT_MS, 60000);
+const SUB_AGENT_ANALYSIS_TIMEOUT_MS = parsePositiveInteger(
+  process.env.AI_SUBAGENT_ANALYSIS_TIMEOUT_MS,
+  ANALYSIS_TIMEOUT_MS
+);
 
 function resolveAnalysisModelId(): string {
   const raw = process.env.AI_ANALYSIS_MODEL?.trim();
@@ -255,6 +267,187 @@ async function generateModelAnalysis(
 
     throw error;
   }
+}
+
+function buildSubAgentAnalysisTargets(result: ScenarioResult): SubAgentAnalysisTarget[] {
+  const rankedInteractions = [...result.interactions]
+    .sort((left, right) => right.risk.score - left.risk.score);
+  const topSignals = rankedInteractions.slice(0, 3).map((item) => ({
+    source: item.metadata.source,
+    riskLevel: item.risk.level,
+    riskScore: item.risk.score,
+    confidence: item.risk.confidence,
+    state: item.status.state
+  }));
+
+  const triageTarget: SubAgentAnalysisTarget = {
+    agentId: 'triage-agent',
+    objective: 'Generate initial threat hypothesis and choose first pivot direction.',
+    context: {
+      scenarioId: result.scenarioId,
+      mode: result.mode,
+      targetAsset: result.targetAsset,
+      summary: result.summary,
+      topSignals
+    }
+  };
+
+  const evidenceCollectorTarget: SubAgentAnalysisTarget = {
+    agentId: 'evidence-collector-agent',
+    objective: 'Assess whether multi-source evidence is sufficient and identify strongest corroboration chain.',
+    context: {
+      interactions: rankedInteractions.map((item) => ({
+        source: item.metadata.source,
+        riskLevel: item.risk.level,
+        riskScore: item.risk.score,
+        confidence: item.risk.confidence,
+        evidenceType: item.evidence.type,
+        subjectId: item.evidence.subject.id,
+        state: item.status.state,
+        message: item.status.message
+      }))
+    }
+  };
+
+  const maxRisk = rankedInteractions[0]?.risk.score ?? 0;
+  const riskActionTarget: SubAgentAnalysisTarget = {
+    agentId: 'risk-action-agent',
+    objective: 'Recommend immediate response action with explicit approval guardrail posture.',
+    context: {
+      maxRisk,
+      approvalGate: {
+        required: result.approvalGate.required,
+        status: result.approvalGate.status,
+        action: result.approvalGate.action,
+        reason: result.approvalGate.reason
+      },
+      topSignals
+    }
+  };
+
+  return [triageTarget, evidenceCollectorTarget, riskActionTarget];
+}
+
+async function generateSubAgentModelAnalysis(
+  target: SubAgentAnalysisTarget,
+  result: ScenarioResult,
+  requestTraceId: string,
+  genkit: GenkitHandle
+): Promise<void> {
+  const provider = resolveProviderFromModel(RESOLVED_MODEL_ID);
+  writeAgentLog('analysis.subagent.begin', {
+    traceId: requestTraceId,
+    agentId: target.agentId,
+    provider,
+    model: RESOLVED_MODEL_ID,
+    timeoutMs: SUB_AGENT_ANALYSIS_TIMEOUT_MS,
+    scenarioId: result.scenarioId,
+    mode: result.mode
+  });
+
+  const prompt = [
+    'You are a SOC analyst sub-agent operating in a larger incident response workflow.',
+    `Agent role: ${target.agentId}`,
+    `Objective: ${target.objective}`,
+    'Given JSON context, output one concise paragraph with findings and immediate next step for this sub-agent.',
+    'Avoid markdown and avoid bullet points.',
+    `Context JSON: ${JSON.stringify(target.context)}`
+  ].join('\n');
+
+  const startedAt = Date.now();
+
+  try {
+    const response = await withTimeout(
+      genkit.generate({
+        model: genkit.model,
+        prompt,
+        config: {
+          temperature: 0.2
+        }
+      }),
+      SUB_AGENT_ANALYSIS_TIMEOUT_MS,
+      'AI_SUBAGENT_ANALYSIS_TIMEOUT'
+    );
+
+    const text = response.text?.trim();
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new HttpError(502, 'AI_SUBAGENT_ANALYSIS_EMPTY', 'Sub-agent AI analysis returned empty text');
+    }
+
+    writeAgentLog('analysis.subagent.success', {
+      traceId: requestTraceId,
+      agentId: target.agentId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      latencyMs: Date.now() - startedAt,
+      promptChars: prompt.length,
+      responseChars: text.length
+    });
+  } catch (error) {
+    writeAgentLog('analysis.subagent.error', {
+      traceId: requestTraceId,
+      agentId: target.agentId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      latencyMs: Date.now() - startedAt,
+      errorCode: error instanceof HttpError ? error.code : 'AI_SUBAGENT_ANALYSIS_ERROR',
+      errorMessage: error instanceof Error ? error.message : 'Unknown error'
+    });
+
+    throw error;
+  }
+}
+
+async function runSubAgentAnalyses(
+  result: ScenarioResult,
+  requestTraceId: string
+): Promise<void> {
+  const provider = resolveProviderFromModel(RESOLVED_MODEL_ID);
+  const targets = buildSubAgentAnalysisTargets(result);
+
+  writeAgentLog('analysis.subagent.batch.begin', {
+    traceId: requestTraceId,
+    enabled: true,
+    provider,
+    model: RESOLVED_MODEL_ID,
+    requestedAgents: targets.map((target) => target.agentId)
+  });
+
+  const genkit = getGenkitHandle();
+  if (genkit === null) {
+    const loadErrorMessage = getLastGenkitLoadErrorMessage() ?? 'Genkit runtime unavailable or not configured';
+    writeAgentLog('analysis.subagent.batch.unavailable', {
+      traceId: requestTraceId,
+      provider,
+      model: RESOLVED_MODEL_ID,
+      reason: loadErrorMessage
+    });
+    return;
+  }
+
+  let success = 0;
+  let fallback = 0;
+
+  for (const target of targets) {
+    try {
+      await generateSubAgentModelAnalysis(target, result, requestTraceId, genkit);
+      success += 1;
+    } catch (error) {
+      fallback += 1;
+      writeAgentLog('analysis.subagent.fallback', {
+        traceId: requestTraceId,
+        agentId: target.agentId,
+        errorCode: error instanceof HttpError ? error.code : 'AI_SUBAGENT_ANALYSIS_ERROR'
+      });
+    }
+  }
+
+  writeAgentLog('analysis.subagent.batch.completed', {
+    traceId: requestTraceId,
+    requested: targets.length,
+    success,
+    fallback
+  });
 }
 
 function buildMockFallbackAnalysis(result: ScenarioResult): ScenarioAnalysis {
@@ -637,6 +830,7 @@ async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): P
       fallback: false
     });
 
+    await runSubAgentAnalyses(enrichedResult, requestTraceId);
     return enrichedResult;
   } catch (error) {
     const code = error instanceof HttpError ? error.code : 'AI_ANALYSIS_ERROR';
@@ -657,6 +851,7 @@ async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): P
       fallbackModel: fallback.model
     });
 
+    await runSubAgentAnalyses(enrichedResult, requestTraceId);
     return enrichedResult;
   }
 }
@@ -958,10 +1153,39 @@ function createStreamEvent(
   };
 }
 
+interface BuildStreamEventsOptions {
+  includeComplete?: boolean;
+  progressMax?: number;
+}
+
+function buildCompleteStreamEventData(result: ScenarioResult): Record<string, unknown> {
+  return {
+    summary: result.summary,
+    approvalGate: result.approvalGate,
+    scenarioId: result.scenarioId,
+    mode: result.mode,
+    targetAsset: result.targetAsset,
+    interactionsCount: result.interactions.length,
+    analysis: result.analysis,
+    final_conclusion: toHumanReadableConclusion(result)
+  };
+}
+
+function buildCompleteStreamEvent(
+  traceId: string,
+  index: number,
+  result: ScenarioResult
+): StreamEvent {
+  return createStreamEvent(traceId, index, 'complete', buildCompleteStreamEventData(result));
+}
+
 function buildStreamEvents(
   request: ScenarioPayloadRequest,
-  result: ReturnType<typeof MockBuilder.build>
+  result: ReturnType<typeof MockBuilder.build>,
+  options: BuildStreamEventsOptions = {}
 ): StreamEvent[] {
+  const includeComplete = options.includeComplete ?? true;
+  const progressMax = clamp(options.progressMax ?? 100, 1, 100);
   const traceId = result.interactions[0]?.trace.traceId ?? `trace-${Date.now().toString(16)}`;
   const events: StreamEvent[] = [
     createStreamEvent(traceId, 0, 'thought', {
@@ -974,7 +1198,7 @@ function buildStreamEvents(
 
   result.interactions.forEach((interaction, index) => {
     const offset = index * 3;
-    const progress = Math.round(((index + 1) / result.interactions.length) * 100);
+    const progress = clamp(Math.round(((index + 1) / result.interactions.length) * progressMax), 0, progressMax);
 
     events.push(createStreamEvent(traceId, offset + 1, 'action', {
       source: interaction.metadata.source,
@@ -999,16 +1223,9 @@ function buildStreamEvents(
     }));
   });
 
-  events.push(createStreamEvent(traceId, events.length, 'complete', {
-    summary: result.summary,
-    approvalGate: result.approvalGate,
-    scenarioId: result.scenarioId,
-    mode: result.mode,
-    targetAsset: result.targetAsset,
-    interactionsCount: result.interactions.length,
-    analysis: result.analysis,
-    final_conclusion: toHumanReadableConclusion(result)
-  }));
+  if (includeComplete) {
+    events.push(buildCompleteStreamEvent(traceId, events.length, result));
+  }
 
   return events;
 }
@@ -1033,11 +1250,20 @@ function mapCaseRunEventToStreamType(stage: CaseRunEvent['stage']): StreamEventT
   return 'progress';
 }
 
-function mergeCaseRunEventsIntoStream(baseEvents: StreamEvent[], caseRunEvents: CaseRunEvent[]): StreamEvent[] {
+interface MergeCaseRunEventsOptions {
+  progressMax?: number;
+}
+
+function mergeCaseRunEventsIntoStream(
+  baseEvents: StreamEvent[],
+  caseRunEvents: CaseRunEvent[],
+  options: MergeCaseRunEventsOptions = {}
+): StreamEvent[] {
   if (caseRunEvents.length === 0) {
     return baseEvents;
   }
 
+  const progressMax = clamp(options.progressMax ?? 100, 1, 100);
   const finalComplete = baseEvents[baseEvents.length - 1];
   const prefix = finalComplete?.type === 'complete' ? baseEvents.slice(0, -1) : [...baseEvents];
   const traceId = finalComplete?.traceId ?? baseEvents[0]?.traceId ?? `trace-${Date.now().toString(16)}`;
@@ -1046,7 +1272,7 @@ function mergeCaseRunEventsIntoStream(baseEvents: StreamEvent[], caseRunEvents: 
 
   const dynamicEvents = caseRunEvents.map((event, dynamicIndex) => {
     const type = mapCaseRunEventToStreamType(event.stage);
-    const progressValue = Math.round(((dynamicIndex + 1) / totalDynamic) * 100);
+    const progressValue = clamp(Math.round(((dynamicIndex + 1) / totalDynamic) * progressMax), 0, progressMax);
 
     const data: Record<string, unknown> = {
       agent: event.agentId,
@@ -1071,7 +1297,9 @@ function mergeCaseRunEventsIntoStream(baseEvents: StreamEvent[], caseRunEvents: 
       if (data.message === undefined) {
         data.message = `Dynamic progress: ${event.stage}`;
       }
-      data.value = typeof data.value === 'number' ? data.value : progressValue;
+      data.value = typeof data.value === 'number'
+        ? clamp(data.value, 0, progressMax)
+        : progressValue;
     }
 
     if (type === 'evidence') {
@@ -1122,6 +1350,16 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     targetAsset: request.targetAsset,
     decision: request.decision
   }, requestTraceId);
+  const streamTraceId = caseRun.result.interactions[0]?.trace.traceId ?? requestTraceId;
+  const analysisPromise = enrichAnalysis(caseRun.result, requestTraceId);
+  void analysisPromise.catch(() => undefined);
+  const preAnalysisBaseEvents = buildStreamEvents(request, caseRun.result, {
+    includeComplete: false,
+    progressMax: 92
+  });
+  const preAnalysisEvents = mergeCaseRunEventsIntoStream(preAnalysisBaseEvents, caseRun.events, {
+    progressMax: 92
+  });
 
   caseRun.events.forEach((event, index) => {
     writeAgentLog('case.run.event', {
@@ -1135,18 +1373,12 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     });
   });
 
-  const result = await enrichAnalysis(caseRun.result, requestTraceId);
-  const baseEvents = buildStreamEvents(request, result);
-  const events = mergeCaseRunEventsIntoStream(baseEvents, caseRun.events);
-
   writeAgentLog('request.stream.events.ready', {
     traceId: requestTraceId,
-    events: events.length,
-    baseEvents: baseEvents.length,
+    queuedEvents: preAnalysisEvents.length,
+    baseEvents: preAnalysisBaseEvents.length,
     dynamicEvents: caseRun.events.length,
-    analysisSource: result.analysis?.source,
-    analysisModel: result.analysis?.model,
-    fallback: result.analysis?.fallback === true,
+    analysisPending: true,
     dynamicPath: caseRun.events.length > 0
   });
 
@@ -1158,13 +1390,25 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
 
   let eventIndex = 0;
   let closed = false;
-  let timer: TimerHandle | undefined;
+  let sendTimer: TimerHandle | undefined;
+  let analysisHeartbeatTimer: TimerHandle | undefined;
+  let completionStarted = false;
+
+  const clearTimers = (): void => {
+    if (sendTimer !== undefined) {
+      clearTimeout(sendTimer);
+      sendTimer = undefined;
+    }
+
+    if (analysisHeartbeatTimer !== undefined) {
+      clearTimeout(analysisHeartbeatTimer);
+      analysisHeartbeatTimer = undefined;
+    }
+  };
 
   req.on('close', () => {
     closed = true;
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    clearTimers();
 
     writeAgentLog('request.stream.closed', {
       traceId: requestTraceId,
@@ -1173,32 +1417,117 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     });
   });
 
+  const sendAnalysisHeartbeat = (): void => {
+    if (closed) {
+      return;
+    }
+
+    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'progress', {
+      value: 96,
+      phase: 'ANALYSIS',
+      message: '正在生成最终研判摘要与建议动作...'
+    }));
+    eventIndex += 1;
+    analysisHeartbeatTimer = setTimeout(sendAnalysisHeartbeat, 900);
+  };
+
+  const completeStream = async (): Promise<void> => {
+    if (closed) {
+      return;
+    }
+
+    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'action', {
+      agent: 'analysis-agent',
+      phase: 'ANALYSIS',
+      message: '开始生成最终模型分析与收敛结论'
+    }));
+    eventIndex += 1;
+
+    analysisHeartbeatTimer = setTimeout(sendAnalysisHeartbeat, 500);
+
+    let enrichedResult: ScenarioResult;
+    try {
+      enrichedResult = await analysisPromise;
+    } catch (error) {
+      const fallbackCode = error instanceof HttpError ? error.code : 'AI_ANALYSIS_ERROR';
+      const fallbackAnalysis = buildMockFallbackAnalysis(caseRun.result);
+      enrichedResult = {
+        ...caseRun.result,
+        analysis: {
+          ...fallbackAnalysis,
+          fallback: true,
+          errorCode: fallbackCode
+        }
+      };
+
+      writeAgentLog('request.stream.analysis.fallback', {
+        traceId: requestTraceId,
+        errorCode: fallbackCode
+      });
+    }
+
+    if (analysisHeartbeatTimer !== undefined) {
+      clearTimeout(analysisHeartbeatTimer);
+      analysisHeartbeatTimer = undefined;
+    }
+
+    if (closed) {
+      return;
+    }
+
+    writeAgentLog('request.stream.analysis.ready', {
+      traceId: requestTraceId,
+      analysisSource: enrichedResult.analysis?.source,
+      analysisModel: enrichedResult.analysis?.model,
+      fallback: enrichedResult.analysis?.fallback === true
+    });
+
+    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'progress', {
+      value: 99,
+      phase: 'FINALIZE',
+      message: '分析完成，正在输出最终结论'
+    }));
+    eventIndex += 1;
+
+    writeStreamEvent(res, buildCompleteStreamEvent(streamTraceId, eventIndex, enrichedResult));
+    eventIndex += 1;
+    res.end();
+
+    writeAgentLog('request.stream.completed', {
+      traceId: requestTraceId,
+      sentEvents: eventIndex,
+      elapsedMs: Date.now() - startedAt,
+      analysisSource: enrichedResult.analysis?.source,
+      analysisModel: enrichedResult.analysis?.model,
+      fallback: enrichedResult.analysis?.fallback === true,
+      dynamicPath: caseRun.events.length > 0
+    });
+  };
+
   const sendNext = (): void => {
     if (closed) {
       return;
     }
 
-    if (eventIndex >= events.length) {
-      res.end();
-      writeAgentLog('request.stream.completed', {
-        traceId: requestTraceId,
-        sentEvents: eventIndex,
-        elapsedMs: Date.now() - startedAt
-      });
+    if (eventIndex >= preAnalysisEvents.length) {
+      if (!completionStarted) {
+        completionStarted = true;
+        void completeStream();
+      }
       return;
     }
 
-    if (eventIndex === 0 || eventIndex === events.length - 1) {
+    if (eventIndex === 0 || eventIndex === preAnalysisEvents.length - 1) {
       writeAgentLog('request.stream.event', {
         traceId: requestTraceId,
         eventIndex,
-        eventType: events[eventIndex]?.type
+        eventType: preAnalysisEvents[eventIndex]?.type
       });
     }
 
-    writeStreamEvent(res, events[eventIndex]);
+    writeStreamEvent(res, preAnalysisEvents[eventIndex]);
     eventIndex += 1;
-    timer = setTimeout(sendNext, 250);
+    sendTimer = setTimeout(sendNext, 140);
   };
 
   sendNext();

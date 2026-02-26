@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type JSX, type WheelEvent } from 'react';
 import type {
   ActionStreamEvent,
   CompleteData,
@@ -16,8 +16,6 @@ interface EvidencePanelProps {
   compactMode: boolean;
   analysisCompletedTick: number;
 }
-
-type FeedDensityMode = 'LIVE' | 'FOCUS' | 'SUMMARY';
 
 interface EventVisualMeta {
   icon: string;
@@ -42,69 +40,6 @@ interface FeedEventViewModel {
   progressValue: number | null;
   evidenceInteraction: UnifiedInteractionResponse | null;
   completeData: CompleteData | null;
-}
-
-function applyDensityMode(events: ScenarioStreamEvent[], mode: FeedDensityMode): ScenarioStreamEvent[] {
-  if (mode === 'LIVE') {
-    return events;
-  }
-
-  if (mode === 'SUMMARY') {
-    const selectedEvents = events.filter((event, index, list) => {
-      if (event.type === 'complete') {
-        return true;
-      }
-
-      if (event.type === 'evidence') {
-        const data = (event as EvidenceStreamEvent).data;
-        const interaction = data.interaction;
-        const risk = interaction?.risk.score ?? data.riskScore ?? 0;
-        const state = interaction?.status.state ?? data.state;
-
-        if (risk >= 70) {
-          return true;
-        }
-
-        if (state === 'PENDING_APPROVAL' || state === 'REJECTED' || state === 'FOUND') {
-          return true;
-        }
-
-        const nextEvidence = list.slice(index + 1).find((item) => item.type === 'evidence') as EvidenceStreamEvent | undefined;
-        const hasLaterSameSource = nextEvidence?.data.source === data.source;
-        if (!hasLaterSameSource) {
-          return true;
-        }
-      }
-
-      if (event.type === 'progress') {
-        const data = (event as ProgressStreamEvent).data;
-        const value = Number(data.value);
-        if (!Number.isFinite(value)) {
-          return false;
-        }
-
-        return value >= 100 || value === 50;
-      }
-
-      return false;
-    });
-
-    return selectedEvents;
-  }
-
-  return events.filter((event) => {
-    if (event.type !== 'progress') {
-      return true;
-    }
-
-    const data = (event as ProgressStreamEvent).data;
-    const value = Number(data.value);
-    if (!Number.isFinite(value)) {
-      return false;
-    }
-
-    return value % 20 === 0 || value >= 100;
-  });
 }
 
 interface LaneGroup {
@@ -336,7 +271,6 @@ export function EvidencePanel({
   compactMode,
   analysisCompletedTick
 }: EvidencePanelProps): JSX.Element {
-  const [manualDensityMode, setManualDensityMode] = useState<FeedDensityMode | null>(null);
   const feedStreamRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoFollowRef = useRef<boolean>(true);
 
@@ -344,12 +278,7 @@ export function EvidencePanel({
     return timelineEvents.slice(-48);
   }, [timelineEvents]);
 
-  const filteredEvents = useMemo(() => {
-    const autoDensityMode: FeedDensityMode =
-      manualDensityMode ?? (analysisCompletedTick > 0 && streamState === 'idle' ? 'FOCUS' : 'LIVE');
-
-    return applyDensityMode(unifiedEvents, autoDensityMode);
-  }, [analysisCompletedTick, manualDensityMode, streamState, unifiedEvents]);
+  const filteredEvents = unifiedEvents;
 
   const groupedEvents = useMemo(() => {
     const groups: LaneGroup[] = [];
@@ -388,11 +317,6 @@ export function EvidencePanel({
   }, [filteredEvents]);
 
   const analysisFinished = analysisCompletedTick > 0 && streamState === 'idle';
-  const densityMode: FeedDensityMode = manualDensityMode ?? (analysisFinished ? 'FOCUS' : 'LIVE');
-
-  const updateDensityMode = (mode: FeedDensityMode): void => {
-    setManualDensityMode(mode);
-  };
 
   const handleFeedScroll = (): void => {
     const container = feedStreamRef.current;
@@ -417,42 +341,12 @@ export function EvidencePanel({
 
   return (
     <section
-      className={`panel evidence-panel unified-feed-panel stream-${streamState}${compactMode ? ' compact-mode' : ''}${analysisFinished ? ' analysis-finished' : ''} density-${densityMode.toLowerCase()}`}
+      className={`panel evidence-panel unified-feed-panel stream-${streamState}${compactMode ? ' compact-mode' : ''}${analysisFinished ? ' analysis-finished' : ''} density-live`}
     >
       <h2 className="panel-title feed-title">
         <span>Evidence Feed</span>
 
         <div className="feed-title-controls">
-          <div className="scenario-mode-tabs feed-density-tabs" role="tablist" aria-label="Feed 密度模式">
-            <button
-              type="button"
-              className={`mode-tab ${densityMode === 'LIVE' ? 'active' : ''}`}
-              role="tab"
-              aria-selected={densityMode === 'LIVE'}
-              onClick={() => updateDensityMode('LIVE')}
-            >
-              Live
-            </button>
-            <button
-              type="button"
-              className={`mode-tab ${densityMode === 'FOCUS' ? 'active' : ''}`}
-              role="tab"
-              aria-selected={densityMode === 'FOCUS'}
-              onClick={() => updateDensityMode('FOCUS')}
-            >
-              Focus
-            </button>
-            <button
-              type="button"
-              className={`mode-tab ${densityMode === 'SUMMARY' ? 'active' : ''}`}
-              role="tab"
-              aria-selected={densityMode === 'SUMMARY'}
-              onClick={() => updateDensityMode('SUMMARY')}
-            >
-              Summary
-            </button>
-          </div>
-
           <span className={`feed-stream-badge state-${streamState}`}>
             <span className="feed-stream-dot" aria-hidden="true" />
             {getStreamStateLabel(streamState)}

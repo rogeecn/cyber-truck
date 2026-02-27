@@ -184,9 +184,79 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, timeoutCode: str
   });
 }
 
+interface ModelAnalysisStreamChunk {
+  delta: string;
+  text: string;
+  chunkIndex: number;
+}
+
+interface EnrichAnalysisOptions {
+  onModelStreamChunk?: (chunk: ModelAnalysisStreamChunk) => void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  return typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === 'function';
+}
+
+function readTextCandidate(payload: unknown): string | null {
+  if (typeof payload === 'string') {
+    return payload;
+  }
+
+  if (!isRecord(payload)) {
+    return null;
+  }
+
+  if (typeof payload.text === 'string') {
+    return payload.text;
+  }
+
+  if (typeof payload.text === 'function') {
+    const text = payload.text();
+    if (typeof text === 'string') {
+      return text;
+    }
+  }
+
+  if (isRecord(payload.output) && typeof payload.output.text === 'string') {
+    return payload.output.text;
+  }
+
+  if (isRecord(payload.message) && typeof payload.message.content === 'string') {
+    return payload.message.content;
+  }
+
+  return null;
+}
+
+function deriveDelta(accumulated: string, incoming: string): string {
+  if (incoming.length === 0) {
+    return '';
+  }
+
+  if (incoming.startsWith(accumulated)) {
+    return incoming.slice(accumulated.length);
+  }
+
+  if (accumulated.endsWith(incoming)) {
+    return '';
+  }
+
+  return incoming;
+}
+
 async function generateModelAnalysis(
   result: ScenarioResult,
-  requestTraceId: string
+  requestTraceId: string,
+  onModelStreamChunk?: (chunk: ModelAnalysisStreamChunk) => void
 ): Promise<ScenarioAnalysis> {
   const provider = resolveProviderFromModel(RESOLVED_MODEL_ID);
   writeAgentLog('analysis.model.begin', {
@@ -220,24 +290,93 @@ async function generateModelAnalysis(
   ].join('\n');
 
   const startedAt = Date.now();
+  const generateOptions = {
+    model: genkit.model,
+    prompt,
+    config: {
+      temperature: 0.2
+    }
+  };
 
-  try {
-    const response = await withTimeout(
-      genkit.generate({
-        model: genkit.model,
-        prompt,
-        config: {
-          temperature: 0.2
-        }
-      }),
-      ANALYSIS_TIMEOUT_MS,
-      'AI_ANALYSIS_TIMEOUT'
-    );
-
+  const runStandardGenerate = async (): Promise<{ text: string; streamed: boolean; streamChunks: number }> => {
+    const response = await genkit.generate(generateOptions);
     const text = response.text?.trim();
     if (typeof text !== 'string' || text.length === 0) {
       throw new HttpError(502, 'AI_ANALYSIS_EMPTY', 'AI analysis returned empty text');
     }
+
+    return {
+      text,
+      streamed: false,
+      streamChunks: 0
+    };
+  };
+
+  const runStreamingGenerate = async (): Promise<{ text: string; streamed: boolean; streamChunks: number }> => {
+    if (typeof genkit.generateStream !== 'function') {
+      return runStandardGenerate();
+    }
+
+    const streamResult = genkit.generateStream(generateOptions);
+    if (!isRecord(streamResult) || !isAsyncIterable(streamResult.stream)) {
+      return runStandardGenerate();
+    }
+
+    let accumulatedText = '';
+    let chunkIndex = 0;
+
+    for await (const chunk of streamResult.stream) {
+      const incomingText = readTextCandidate(chunk);
+      if (typeof incomingText !== 'string') {
+        continue;
+      }
+
+      const delta = deriveDelta(accumulatedText, incomingText);
+      if (delta.length === 0) {
+        continue;
+      }
+
+      accumulatedText += delta;
+      chunkIndex += 1;
+      if (onModelStreamChunk !== undefined) {
+        onModelStreamChunk({
+          delta,
+          text: accumulatedText,
+          chunkIndex
+        });
+      }
+    }
+
+    let finalText = accumulatedText.trim();
+    if (streamResult.response !== undefined) {
+      const response = await Promise.resolve(streamResult.response);
+      const responseText = readTextCandidate(response);
+      if (typeof responseText === 'string' && responseText.trim().length > 0) {
+        if (responseText.length >= accumulatedText.length || finalText.length === 0) {
+          finalText = responseText.trim();
+        }
+      }
+    }
+
+    if (finalText.length === 0) {
+      return runStandardGenerate();
+    }
+
+    return {
+      text: finalText,
+      streamed: true,
+      streamChunks: chunkIndex
+    };
+  };
+
+  try {
+    const modelOutput = await withTimeout(
+      runStreamingGenerate(),
+      ANALYSIS_TIMEOUT_MS,
+      'AI_ANALYSIS_TIMEOUT'
+    );
+
+    const text = modelOutput.text;
 
     writeAgentLog('analysis.model.success', {
       traceId: requestTraceId,
@@ -245,7 +384,9 @@ async function generateModelAnalysis(
       model: RESOLVED_MODEL_ID,
       latencyMs: Date.now() - startedAt,
       promptChars: prompt.length,
-      responseChars: text.length
+      responseChars: text.length,
+      streamed: modelOutput.streamed,
+      streamChunks: modelOutput.streamChunks
     });
 
     return {
@@ -793,7 +934,11 @@ function toHumanReadableConclusion(result: ScenarioResult): FinalConclusion {
   };
 }
 
-async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): Promise<ScenarioResult> {
+async function enrichAnalysis(
+  result: ScenarioResult,
+  requestTraceId: string,
+  options: EnrichAnalysisOptions = {}
+): Promise<ScenarioResult> {
   const analysisEnabled = isAnalysisEnabled();
 
   writeAgentLog('analysis.enrich.begin', {
@@ -817,7 +962,7 @@ async function enrichAnalysis(result: ScenarioResult, requestTraceId: string): P
   }
 
   try {
-    const analysis = await generateModelAnalysis(result, requestTraceId);
+    const analysis = await generateModelAnalysis(result, requestTraceId, options.onModelStreamChunk);
     const enrichedResult = {
       ...result,
       analysis
@@ -1159,6 +1304,9 @@ interface BuildStreamEventsOptions {
 }
 
 function buildCompleteStreamEventData(result: ScenarioResult): Record<string, unknown> {
+  const finalConclusion = toHumanReadableConclusion(result);
+  const conclusionText = finalConclusion.explanation.trim();
+  
   return {
     summary: result.summary,
     approvalGate: result.approvalGate,
@@ -1167,7 +1315,8 @@ function buildCompleteStreamEventData(result: ScenarioResult): Record<string, un
     targetAsset: result.targetAsset,
     interactionsCount: result.interactions.length,
     analysis: result.analysis,
-    final_conclusion: toHumanReadableConclusion(result)
+    final_conclusion: finalConclusion,
+    final_conclusion_text: conclusionText
   };
 }
 
@@ -1351,8 +1500,6 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
     decision: request.decision
   }, requestTraceId);
   const streamTraceId = caseRun.result.interactions[0]?.trace.traceId ?? requestTraceId;
-  const analysisPromise = enrichAnalysis(caseRun.result, requestTraceId);
-  void analysisPromise.catch(() => undefined);
   const preAnalysisBaseEvents = buildStreamEvents(request, caseRun.result, {
     includeComplete: false,
     progressMax: 92
@@ -1388,11 +1535,54 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
   res.setHeader('connection', 'keep-alive');
   res.setHeader('x-accel-buffering', 'no');
 
-  let eventIndex = 0;
+  let preAnalysisIndex = 0;
+  let generatedEventIndex = preAnalysisEvents.length;
+  let sentEvents = 0;
   let closed = false;
   let sendTimer: TimerHandle | undefined;
   let analysisHeartbeatTimer: TimerHandle | undefined;
   let completionStarted = false;
+  let analysisPhaseActive = false;
+  let lastAnalysisChunkSentAt = 0;
+  let latestAnalysisText = '';
+
+  const emitGeneratedEvent = (type: StreamEventType, data: Record<string, unknown>): void => {
+    if (closed) {
+      return;
+    }
+
+    writeStreamEvent(res, createStreamEvent(streamTraceId, generatedEventIndex, type, data));
+    generatedEventIndex += 1;
+    sentEvents += 1;
+  };
+
+  const tryEmitAnalysisChunk = (force: boolean): void => {
+    if (!analysisPhaseActive || closed || latestAnalysisText.trim().length === 0) {
+      return;
+    }
+
+    const now = Date.now();
+    if (!force && now - lastAnalysisChunkSentAt < 120) {
+      return;
+    }
+
+    lastAnalysisChunkSentAt = now;
+    emitGeneratedEvent('action', {
+      source: 'analysis-agent',
+      phase: 'ASSESS',
+      streamChannel: 'analysis',
+      partialText: latestAnalysisText,
+      message: latestAnalysisText
+    });
+  };
+
+  const analysisPromise = enrichAnalysis(caseRun.result, requestTraceId, {
+    onModelStreamChunk: (chunk) => {
+      latestAnalysisText = chunk.text;
+      tryEmitAnalysisChunk(false);
+    }
+  });
+  void analysisPromise.catch(() => undefined);
 
   const clearTimers = (): void => {
     if (sendTimer !== undefined) {
@@ -1412,7 +1602,7 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
 
     writeAgentLog('request.stream.closed', {
       traceId: requestTraceId,
-      sentEvents: eventIndex,
+      sentEvents,
       elapsedMs: Date.now() - startedAt
     });
   });
@@ -1422,12 +1612,11 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       return;
     }
 
-    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'progress', {
+    emitGeneratedEvent('progress', {
       value: 96,
       phase: 'ANALYSIS',
       message: '正在生成最终研判摘要与建议动作...'
-    }));
-    eventIndex += 1;
+    });
     analysisHeartbeatTimer = setTimeout(sendAnalysisHeartbeat, 900);
   };
 
@@ -1436,12 +1625,13 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       return;
     }
 
-    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'action', {
+    analysisPhaseActive = true;
+    emitGeneratedEvent('action', {
       agent: 'analysis-agent',
-      phase: 'ANALYSIS',
+      phase: 'ASSESS',
+      streamChannel: 'analysis',
       message: '开始生成最终模型分析与收敛结论'
-    }));
-    eventIndex += 1;
+    });
 
     analysisHeartbeatTimer = setTimeout(sendAnalysisHeartbeat, 500);
 
@@ -1475,6 +1665,11 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       return;
     }
 
+    if (enrichedResult.analysis?.text !== undefined && enrichedResult.analysis.text.trim().length > 0) {
+      latestAnalysisText = enrichedResult.analysis.text;
+      tryEmitAnalysisChunk(true);
+    }
+
     writeAgentLog('request.stream.analysis.ready', {
       traceId: requestTraceId,
       analysisSource: enrichedResult.analysis?.source,
@@ -1482,20 +1677,18 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       fallback: enrichedResult.analysis?.fallback === true
     });
 
-    writeStreamEvent(res, createStreamEvent(streamTraceId, eventIndex, 'progress', {
+    emitGeneratedEvent('progress', {
       value: 99,
       phase: 'FINALIZE',
       message: '分析完成，正在输出最终结论'
-    }));
-    eventIndex += 1;
+    });
 
-    writeStreamEvent(res, buildCompleteStreamEvent(streamTraceId, eventIndex, enrichedResult));
-    eventIndex += 1;
+    emitGeneratedEvent('complete', buildCompleteStreamEventData(enrichedResult));
     res.end();
 
     writeAgentLog('request.stream.completed', {
       traceId: requestTraceId,
-      sentEvents: eventIndex,
+      sentEvents,
       elapsedMs: Date.now() - startedAt,
       analysisSource: enrichedResult.analysis?.source,
       analysisModel: enrichedResult.analysis?.model,
@@ -1509,7 +1702,7 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       return;
     }
 
-    if (eventIndex >= preAnalysisEvents.length) {
+    if (preAnalysisIndex >= preAnalysisEvents.length) {
       if (!completionStarted) {
         completionStarted = true;
         void completeStream();
@@ -1517,16 +1710,17 @@ async function handleScenarioStream(url: URL, req: IncomingMessage, res: ServerR
       return;
     }
 
-    if (eventIndex === 0 || eventIndex === preAnalysisEvents.length - 1) {
+    if (preAnalysisIndex === 0 || preAnalysisIndex === preAnalysisEvents.length - 1) {
       writeAgentLog('request.stream.event', {
         traceId: requestTraceId,
-        eventIndex,
-        eventType: preAnalysisEvents[eventIndex]?.type
+        eventIndex: preAnalysisIndex,
+        eventType: preAnalysisEvents[preAnalysisIndex]?.type
       });
     }
 
-    writeStreamEvent(res, preAnalysisEvents[eventIndex]);
-    eventIndex += 1;
+    writeStreamEvent(res, preAnalysisEvents[preAnalysisIndex]);
+    preAnalysisIndex += 1;
+    sentEvents += 1;
     sendTimer = setTimeout(sendNext, 140);
   };
 

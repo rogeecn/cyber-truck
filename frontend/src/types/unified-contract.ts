@@ -207,6 +207,8 @@ export interface ActionData {
   message: string;
   taskId?: string;
   phase?: InteractionPhase;
+  streamChannel?: 'analysis';
+  partialText?: string;
 }
 
 export interface ProgressData {
@@ -239,8 +241,8 @@ export interface CompleteData {
   interactionsCount: number;
   analysis?: ScenarioAnalysis;
   final_conclusion?: FinalConclusion;
+  final_conclusion_text?: string;
 }
-
 export type EvidenceStreamEvent = StreamEventBase<'evidence', EvidenceData>;
 
 export type CompleteStreamEvent = StreamEventBase<'complete', CompleteData>;

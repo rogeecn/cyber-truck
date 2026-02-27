@@ -9,6 +9,7 @@ interface GenkitGenerateResult {
 
 interface GenkitRuntime {
   generate(options: unknown): Promise<GenkitGenerateResult>;
+  generateStream?(options: unknown): unknown;
 }
 
 interface GenkitModule {
@@ -45,6 +46,7 @@ interface ParsedAnalysisModel {
 
 export interface GenkitHandle {
   generate(options: unknown): Promise<GenkitGenerateResult>;
+  generateStream?(options: unknown): unknown;
   model: unknown;
 }
 
@@ -122,6 +124,7 @@ function buildCompatHandle(genkitModule: GenkitModule, model: ParsedAnalysisMode
 
   return {
     generate: ai.generate.bind(ai),
+    generateStream: typeof ai.generateStream === 'function' ? ai.generateStream.bind(ai) : undefined,
     model: `compat/${model.providerModelId}`
   };
 }
@@ -139,6 +142,7 @@ function buildGoogleHandle(genkitModule: GenkitModule, model: ParsedAnalysisMode
 
   return {
     generate: ai.generate.bind(ai),
+    generateStream: typeof ai.generateStream === 'function' ? ai.generateStream.bind(ai) : undefined,
     model: googleModule.googleAI.model(model.providerModelId)
   };
 }

@@ -294,6 +294,17 @@ function isNearBottom(container: HTMLDivElement, threshold = 24): boolean {
   return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
 }
 
+function getLatestProgressEvent(events: ScenarioStreamEvent[]): ProgressStreamEvent | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === 'progress') {
+      return event as ProgressStreamEvent;
+    }
+  }
+
+  return null;
+}
+
 export function EvidencePanel({
   streamState,
   timelineEvents,
@@ -307,7 +318,17 @@ export function EvidencePanel({
     return timelineEvents.slice(-48);
   }, [timelineEvents]);
 
-  const filteredEvents = unifiedEvents;
+  const filteredEvents = useMemo(() => {
+    return unifiedEvents.filter((event) => event.type !== 'progress');
+  }, [unifiedEvents]);
+
+  const latestProgressEvent = useMemo(() => {
+    return getLatestProgressEvent(timelineEvents);
+  }, [timelineEvents]);
+
+  const hasCompleteEvent = useMemo(() => {
+    return timelineEvents.some((event) => event.type === 'complete');
+  }, [timelineEvents]);
 
   const groupedEvents = useMemo(() => {
     const groups: LaneGroup[] = [];
@@ -346,6 +367,15 @@ export function EvidencePanel({
   }, [filteredEvents]);
 
   const analysisFinished = analysisCompletedTick > 0 && streamState === 'idle';
+  const showStageProgressCard = !hasCompleteEvent && (streamState === 'connecting' || streamState === 'active');
+  const pinnedProgressValue = latestProgressEvent ? (getProgressValue(latestProgressEvent) ?? 0) : 0;
+  const pinnedProgressPhase = latestProgressEvent?.data.phase ?? (streamState === 'connecting' ? 'CONNECT' : 'COLLECT');
+  const pinnedProgressMessage = latestProgressEvent
+    ? getEventMessage(latestProgressEvent)
+    : (streamState === 'connecting'
+        ? '正在建立实时流连接，等待首个阶段进度事件...'
+        : '正在等待阶段进度更新...');
+  const pinnedProgressTimeLabel = latestProgressEvent ? formatEventTime(latestProgressEvent.timestamp) : null;
 
   const handleFeedScroll = (): void => {
     const container = feedStreamRef.current;
@@ -384,6 +414,36 @@ export function EvidencePanel({
       </h2>
 
       <div className="feed-stream-shell feed-event-stream" ref={feedStreamRef} onScroll={handleFeedScroll}>
+        {showStageProgressCard && (
+          <section className="feed-stage-progress-card" aria-live="polite">
+            <header className="feed-stage-progress-head">
+              <div className="feed-stage-progress-title-wrap">
+                <span className="feed-stage-progress-icon" aria-hidden="true">📶</span>
+                <div>
+                  <p className="feed-stage-progress-title">阶段进度</p>
+                  <p className="feed-stage-progress-phase">{pinnedProgressPhase}</p>
+                </div>
+              </div>
+
+              <span className="feed-stage-progress-percent">{pinnedProgressValue}%</span>
+              {pinnedProgressTimeLabel && <span className="feed-stage-progress-time">{pinnedProgressTimeLabel}</span>}
+            </header>
+
+            <p className="feed-stage-progress-message">{pinnedProgressMessage}</p>
+
+            <div
+              className="feed-stage-progress-bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pinnedProgressValue}
+              aria-label={`阶段进度 ${pinnedProgressValue}%`}
+            >
+              <span style={{ width: `${pinnedProgressValue}%` }} />
+            </div>
+          </section>
+        )}
+
         {groupedEvents.length === 0 ? (
           <p className="empty-state">等待 Start Realtime Stream 后展示多 Agent 协作分析流...</p>
         ) : (

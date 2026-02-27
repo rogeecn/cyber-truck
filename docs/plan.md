@@ -135,6 +135,7 @@ graph TD
 - [x] 明确必须支持实时状态流（thought/action/progress/evidence）。
 - [x] 定义实时流协议（SSE）与事件 schema。
 - [x] 将 SSE 优化为渐进式输出（先流转 thought/action/progress/evidence，再异步补全 complete），避免首包长时间等待。
+- [x] 在 `/api/mock/scenario/stream` 打通模型真流式输出（Genkit `generateStream`），将 AI 分析增量文本实时透传到前端。
 - [x] 定义前端事件渲染映射（后端事件 -> 动效/声效/提示）。
 - [x] 定义研判路径可视化与回放能力（含触发源追踪）。
   - [x] 定义审批三态（pending/approved/rejected）回放节点语义
@@ -185,6 +186,7 @@ graph TD
   - `AI_ANALYSIS_ENABLED=1` 模式下，已验证模型不可用时回退：`analysis.fallback=true` + `analysis.errorCode=AI_ANALYSIS_UNAVAILABLE`。
 - 本轮交互优化验证（2026-02-26）：
   - `/api/mock/scenario/stream` 已调整为渐进式输出：前置事件实时推送，分析阶段持续 `progress` 心跳，最终单独发送 `complete`。
+  - AI 分析已支持真流式转发：模型增量文本通过 SSE `action(streamChannel=analysis)` 实时到达前端并更新状态摘要。
 
 ### 1.10 MVP Agent 执行定义（owner / 接口 / 失败码 / 重试 / 审计）
 

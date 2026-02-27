@@ -17,6 +17,7 @@ import {
 } from './audio-cues';
 import { ScenarioMode } from './types/unified-contract';
 import type {
+  ActionStreamEvent,
   ApprovalGate,
   EvidenceStreamEvent,
   MockScenarioConfig,
@@ -513,7 +514,10 @@ export default function App(): JSX.Element {
           setStreamState('active');
         }
 
-        appendTimelineEvent(event);
+        const isAnalysisAction = event.type === 'action' && (event as ActionStreamEvent).data.streamChannel === 'analysis';
+        if (!isAnalysisAction) {
+          appendTimelineEvent(event);
+        }
 
         if (event.type === 'thought') {
           emitAudio('thought');
@@ -521,6 +525,15 @@ export default function App(): JSX.Element {
         }
 
         if (event.type === 'action') {
+          if (event.data.streamChannel === 'analysis') {
+            const partialText = event.data.partialText ?? event.data.message;
+            if (partialText.length > 0) {
+              setSummary(partialText);
+            }
+            setLatestAction('模型分析流式输出中...');
+            return;
+          }
+
           setLatestAction(event.data.message);
           emitAudio('action');
           return;
@@ -554,7 +567,8 @@ export default function App(): JSX.Element {
 
         if (event.type === 'complete') {
           setApprovalGate(event.data.approvalGate);
-          setSummary(event.data.final_conclusion?.explanation ?? event.data.summary);
+          // 不覆盖 summary，保留流式分析文本（final_conclusion_text 已在 action 事件中流式更新）
+          // 只保留完整数据用于其他功能（如钻取面板）
           setProgress(100);
           setAnalysisCompletedTick(Date.now());
           expectedCloseRef.current = true;
